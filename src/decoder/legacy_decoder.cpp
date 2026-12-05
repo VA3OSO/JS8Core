@@ -48,6 +48,38 @@ constexpr std::ptrdiff_t kComplexStride =
 constexpr std::ptrdiff_t kFloatStride = static_cast<std::ptrdiff_t>(sizeof(float));
 constexpr std::complex<float> kZero{0.0f, 0.0f};
 
+// Value of bits first to first + count - 1, most significant first.
+template <std::size_t N>
+std::uint64_t field(std::array<std::int8_t, N> const& bits, std::size_t first,
+                    std::size_t count) {
+  std::uint64_t value = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    value = (value << 1) | static_cast<std::uint64_t>(bits[first + i]);
+  }
+  return value;
+}
+
+// Sets bits first to first + count - 1 to value, most significant first.
+template <std::size_t N>
+void put_field(std::array<std::int8_t, N>& bits, std::size_t first, std::size_t count,
+               std::uint64_t value) {
+  for (std::size_t i = 0; i < count; ++i) {
+    bits[first + i] = static_cast<std::int8_t>((value >> (count - 1 - i)) & 1u);
+  }
+}
+
+// Frame type: payload bits 72 to 74.
+template <std::size_t N>
+int frame_type(std::array<std::int8_t, N> const& payload) {
+  return static_cast<int>(field(payload, 72, 3));
+}
+
+// A directed frame: the 3-bit frame type at the start of the message is 3.
+template <std::size_t N>
+bool is_directed(std::array<std::int8_t, N> const& payload) {
+  return field(payload, 0, 3) == 3;
+}
+
 // Ordered statistics decoding limits, set on synthetic Normal-speed signals
 // and noise-only audio (2026-11-18): order 2, at least 9 of 21 Costas tones
 // matching, and a discrepancy of at most 6.5% of the total |LLR|. The
@@ -95,7 +127,7 @@ constexpr float kLastTryNearHz = 3.0f;
 bool frame_readable(std::array<std::int8_t, 87> const& payload) {
   namespace vc = js8core::protocol::varicode;
   std::string const frame = decoder::decode_message(payload);
-  int const type = (payload[72] << 2) | (payload[73] << 1) | payload[74];
+  int const type = frame_type(payload);
   if (type & 4) return !vc::unpack_fast_data_message(frame).empty();
   if (!vc::unpack_data_message(frame).empty()) return true;
   std::uint8_t kind = 0;
@@ -400,6 +432,69 @@ constexpr float kHintMaxTimeMove = 1.0f;
 // (8^3 = 512 tone sequences). Blocks of 2 and 3 are read.
 constexpr int kBlockSymbols = 3;
 
+// Directed frame hint (frame type 3): the from and to callsigns (28 bits each,
+// payload 3-30 and 31-58) with their "/P" flags (payload 64 and 65); a zero
+// callsign and its flag stay free. Data flag clear (payload 72), first-frame
+// flag set (payload 74): a directed frame always opens a transmission.
+std::array<std::int8_t, kPayloadBits> directed_hint(std::uint32_t from, std::uint32_t to) {
+  std::array<std::int8_t, kPayloadBits> hint;
+  hint.fill(-1);
+  put_field(hint, 0, 3, 3);
+  hint[72] = 0;
+  hint[74] = 1;
+  if (from != 0) {
+    put_field(hint, 3, 28, from);
+    hint[64] = (from & kHintPortable) != 0 ? 1 : 0;
+  }
+  if (to != 0) {
+    put_field(hint, 31, 28, to);
+    hint[65] = (to & kHintPortable) != 0 ? 1 : 0;
+  }
+  return hint;
+}
+
+// Heartbeat reply hint: a directed frame to the answered station with the
+// command HEARTBEAT SNR (payload 59-63), the sender's "/P" flag as given
+// (clear when the sender is left free) and the last-frame flag set (payload
+// 73). The SNR number (payload 66-71) and the CRC stay free.
+std::array<std::int8_t, kPayloadBits> heartbeat_reply_hint(std::uint32_t from, std::uint32_t to) {
+  auto hint = directed_hint(from, to);
+  put_field(hint, 59, 5, kHeartbeatSnrCommand);
+  hint[64] = (from & kHintPortable) != 0 ? 1 : 0;
+  hint[73] = 1;
+  return hint;
+}
+
+// One data symbol's 3 bit metrics from its 8 tone values: for each bit, the
+// largest value among the tones with that bit set less the largest among the
+// tones with it clear. Written to llr[first] to llr[first + 2].
+void max_bit_metrics(std::array<float, kToneRows> const& value,
+                     std::array<float, 3 * kDataSymbols>& llr, std::size_t first) {
+  llr[first] = std::max({value[4], value[5], value[6], value[7]}) -
+               std::max({value[0], value[1], value[2], value[3]});
+  llr[first + 1] = std::max({value[2], value[3], value[6], value[7]}) -
+                   std::max({value[0], value[1], value[4], value[5]});
+  llr[first + 2] = std::max({value[1], value[3], value[5], value[7]}) -
+                   std::max({value[0], value[2], value[4], value[6]});
+}
+
+// One data symbol's 3 bit metrics from its 8 tone scores (log-likelihoods,
+// top the largest): for each bit, the log of the summed likelihoods of the
+// tones with that bit set over those with it clear, kept within -20 to 20.
+// Written to llr[3 * data] to llr[3 * data + 2].
+void soft_bit_metrics(std::array<double, kToneRows> const& score, double top,
+                      std::array<float, 3 * kDataSymbols>& llr, int data) {
+  for (int bit = 0; bit < 3; ++bit) {
+    double one = 0.0, zero = 0.0;
+    for (int tone = 0; tone < kToneRows; ++tone) {
+      double const weight = std::exp(score[static_cast<std::size_t>(tone)] - top);
+      ((tone >> (2 - bit)) & 1 ? one : zero) += weight;
+    }
+    llr[static_cast<std::size_t>(3 * data + bit)] = static_cast<float>(
+        std::clamp(std::log((one + 1e-300) / (zero + 1e-300)), -20.0, 20.0));
+  }
+}
+
 // Kahan-compensated accumulator. The Nuttall window is very sensitive to
 // summation order; plain float accumulation shifts the coefficients enough to
 // matter during correlation.
@@ -627,6 +722,8 @@ class ChannelDecoder {
   using Spot = std::pair<float, float>;
   // State of one period, shared by its rounds.
   struct Period {
+    Period(dec_data const& period_data, EventEmitter const& period_emit)
+        : data(period_data), emit(period_emit) {}
     dec_data const& data;
     EventEmitter const& emit;
     Frame::Map decoded;
@@ -644,10 +741,16 @@ class ChannelDecoder {
   void resubtract_round(Period& p);
   void tone_noise_round(Period& p);
   void answered_hint_round(Period& p);
-  void build_reply_hints(dec_data const& data);
+  void build_reply_hints();
   void reply_hint_round(Period& p);
   void build_list_frames(dec_data const& data);
   void list_round(Period& p);
+  // Reports a decoded frame unless the period already has it; with
+  // replace_weaker (passes 1 to 4) a stronger copy is reported again with its
+  // new SNR. True when the frame was reported.
+  bool report(Period& p, Frame&& frame, float frequency, float offset, int hard_errors,
+              float snr, bool replace_weaker);
+  void retry_spots(Period& p, std::vector<Spot> const& spots, bool learn, int max_tries = -1);
 
   // --- Signal reconstruction -----------------------------------------------
 
@@ -685,6 +788,9 @@ class ChannelDecoder {
 
   // Payload bits each hint fixes: 0 or 1, or -1 where the hint says nothing.
   std::vector<std::array<std::int8_t, kPayloadBits>> hints_;
+  // Heard stations (28-bit packed callsign with the kHintPortable flag), at
+  // most kHintMaxHeard, own call and repeats left out.
+  std::vector<std::uint32_t> heard_calls_;
   // Heard stations (28-bit packed callsign) with a known expected time offset.
   std::vector<std::pair<std::uint32_t, float>> heard_times_;
   // Heard stroked callsigns (50-bit text) with a known expected time offset.
@@ -700,20 +806,14 @@ class ChannelDecoder {
       return std::abs(offset - Mode::start_seconds - dt) > kHintMaxTimeMove;
     };
     if (payload[0] == 0 && payload[1] == 0) {
-      std::uint64_t text = 0;
-      for (std::size_t i = 0; i < 50; ++i) {
-        text = (text << 1) | static_cast<std::uint64_t>(payload[3 + i]);
-      }
+      std::uint64_t const text = field(payload, 3, 50);
       for (auto const& [heard, dt] : heard_text_times_) {
         if (heard == text) return !off_time(dt);
       }
       return true;
     }
-    if (payload[0] != 0 || payload[1] != 1 || payload[2] != 1) return true;
-    std::uint32_t from = 0;
-    for (std::size_t i = 0; i < 28; ++i) {
-      from = (from << 1) | static_cast<std::uint32_t>(payload[3 + i]);
-    }
+    if (!is_directed(payload)) return true;
+    auto const from = static_cast<std::uint32_t>(field(payload, 3, 28));
     for (auto const& [call, dt] : heard_times_) {
       if (call == from) return !off_time(dt);
     }
@@ -751,36 +851,15 @@ class ChannelDecoder {
   // frame is a directed frame with the HEARTBEAT SNR command.
   void learn_answered_station() {
     auto const& payload = accepted_payload_;
-    if (payload[0] != 0 || payload[1] != 1 || payload[2] != 1) return;
-    int command = 0;
-    for (std::size_t bit = 59; bit < 64; ++bit) command = (command << 1) | payload[bit];
-    if (command != kHeartbeatSnrCommand) return;
-    std::uint32_t to = 0;
-    for (std::size_t i = 0; i < 28; ++i) {
-      to = (to << 1) | static_cast<std::uint32_t>(payload[31 + i]);
-    }
+    if (!is_directed(payload) || field(payload, 59, 5) != kHeartbeatSnrCommand) return;
+    auto const to = static_cast<std::uint32_t>(field(payload, 31, 28));
     if (to == 0) return;
     if (std::find(answered_calls_.begin(), answered_calls_.end(), to) != answered_calls_.end()) {
       return;
     }
     answered_calls_.push_back(to);
-
-    // Frame type 3 (directed), the answered station as the "to" callsign,
-    // the command, both portable flags clear, data flag clear, last-frame and
-    // first-frame flags set. The sender and the SNR number stay free.
-    std::array<std::int8_t, kPayloadBits> hint;
-    hint.fill(-1);
-    hint[0] = 0;
-    hint[1] = 1;
-    hint[2] = 1;
-    for (std::size_t i = 0; i < 28; ++i) hint[31 + i] = payload[31 + i];
-    for (std::size_t bit = 59; bit < 64; ++bit) hint[bit] = payload[bit];
-    hint[64] = 0;
-    hint[65] = 0;
-    hint[72] = 0;
-    hint[73] = 1;
-    hint[74] = 1;
-    answered_hints_.push_back(hint);
+    // The sender is left free.
+    answered_hints_.push_back(heartbeat_reply_hint(0, to));
   }
 
   // --- Buffers --------------------------------------------------------------
@@ -1598,25 +1677,10 @@ void ChannelDecoder<Mode>::read_bits(Attempt& a) {
           data_power[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)];
     }
 
-    std::size_t const bit0 = static_cast<std::size_t>(3 * symbol);
-    std::size_t const bit1 = bit0 + 1;
-    std::size_t const bit2 = bit0 + 2;
-
-    amplitude_llr[bit0] = std::max({power[4], power[5], power[6], power[7]}) -
-                          std::max({power[0], power[1], power[2], power[3]});
-    amplitude_llr[bit1] = std::max({power[2], power[3], power[6], power[7]}) -
-                          std::max({power[0], power[1], power[4], power[5]});
-    amplitude_llr[bit2] = std::max({power[1], power[3], power[5], power[7]}) -
-                          std::max({power[0], power[2], power[4], power[6]});
-
+    std::size_t const first = static_cast<std::size_t>(3 * symbol);
+    max_bit_metrics(power, amplitude_llr, first);
     for (float& value : power) value = std::log(value + 1e-32f);
-
-    logarithmic_llr[bit0] = std::max({power[4], power[5], power[6], power[7]}) -
-                            std::max({power[0], power[1], power[2], power[3]});
-    logarithmic_llr[bit1] = std::max({power[2], power[3], power[6], power[7]}) -
-                            std::max({power[0], power[1], power[4], power[5]});
-    logarithmic_llr[bit2] = std::max({power[1], power[3], power[5], power[7]}) -
-                            std::max({power[0], power[2], power[4], power[6]});
+    max_bit_metrics(power, logarithmic_llr, first);
   }
 
   // Dead-start weights (see kDeadStartNoiseFactor), applied in that retry only.
@@ -1797,7 +1861,7 @@ std::optional<Frame> ChannelDecoder<Mode>::finish(Attempt& a) {
   }
 
   std::string const text = decoder::decode_message(payload);
-  int const type = (payload[72] << 2) | (payload[73] << 1) | payload[74];
+  int const type = frame_type(payload);
 
   std::array<int, kChannelSymbols> tones{};
   legacy_encode(type, kCostas, text.data(), tones.data());
@@ -1949,15 +2013,7 @@ void ChannelDecoder<Mode>::build_spread(Attempt& a) {
       spread_scores[static_cast<std::size_t>(kToneRows * data + tone)] =
           static_cast<float>(score[static_cast<std::size_t>(tone)] - top);
     }
-    for (int bit = 0; bit < 3; ++bit) {
-      double one = 0.0, zero = 0.0;
-      for (int tone = 0; tone < kToneRows; ++tone) {
-        double const weight = std::exp(score[static_cast<std::size_t>(tone)] - top);
-        ((tone >> (2 - bit)) & 1 ? one : zero) += weight;
-      }
-      spread_llr[static_cast<std::size_t>(3 * data + bit)] = static_cast<float>(
-          std::clamp(std::log((one + 1e-300) / (zero + 1e-300)), -20.0, 20.0));
-    }
+    soft_bit_metrics(score, top, spread_llr, data);
   }
   a.spread_ready = true;
 }
@@ -2122,15 +2178,7 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_tone_noise(Attempt& a) {
           power(symbol, tone) / noise * (signal / (signal + noise)) - std::log1p(signal / noise);
     }
     double const top = *std::max_element(score.begin(), score.end());
-    for (int bit = 0; bit < 3; ++bit) {
-      double one = 0.0, zero = 0.0;
-      for (int tone = 0; tone < kToneRows; ++tone) {
-        double const weight = std::exp(score[static_cast<std::size_t>(tone)] - top);
-        ((tone >> (2 - bit)) & 1 ? one : zero) += weight;
-      }
-      tone_llr[static_cast<std::size_t>(3 * data + bit)] = static_cast<float>(
-          std::clamp(std::log((one + 1e-300) / (zero + 1e-300)), -20.0, 20.0));
-    }
+    soft_bit_metrics(score, top, tone_llr, data);
     ++data;
   }
 
@@ -2338,12 +2386,9 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
         for (std::size_t bit = 0; bit < kPayloadBits; ++bit) {
           if (hint[bit] >= 0 && payload[bit] != hint[bit]) return false;
         }
-        if (payload[0] != 0 || payload[1] != 1 || payload[2] != 1) return true;
-        int command = 0;
-        for (std::size_t bit = 59; bit < 64; ++bit) command = (command << 1) | payload[bit];
-        int number = 0;
-        for (std::size_t bit = 66; bit < 72; ++bit) number = (number << 1) | payload[bit];
-        return number == 0 || command == 25 || command == 29;
+        if (!is_directed(payload)) return true;
+        auto const command = field(payload, 59, 5);
+        return field(payload, 66, 6) == 0 || command == 25 || command == 29;
       };
       auto within_limit = [&] {
         float discrepancy = 0.0f;
@@ -2392,7 +2437,8 @@ void ChannelDecoder<Mode>::build_hints(dec_data const& data) {
   // Callsigns keep their "/P" flag (kHintPortable) here.
   std::uint32_t const own = data.hint_own_call & (0x0FFFFFFFu | kHintPortable);
 
-  std::vector<std::uint32_t> heard;
+  auto& heard = heard_calls_;
+  heard.clear();
   for (std::size_t index = 0; index < data.hint_heard_calls.size(); ++index) {
     std::uint32_t const call = data.hint_heard_calls[index] & (0x0FFFFFFFu | kHintPortable);
     std::uint32_t const base = call & 0x0FFFFFFFu;
@@ -2409,36 +2455,13 @@ void ChannelDecoder<Mode>::build_hints(dec_data const& data) {
     if (heard.size() == kHintMaxHeard) break;
   }
 
-  // Directed frame: 3-bit frame type 3, then the 28-bit from and to
-  // callsigns, most significant bit first, and their "/P" flags (payload 64
-  // from, 65 to). It always opens a transmission: first-frame flag set
-  // (payload 74), data flag clear (payload 72).
-  auto directed = [&](std::uint32_t from, std::uint32_t to) {
-    std::array<std::int8_t, kPayloadBits> hint;
-    hint.fill(-1);
-    hint[0] = 0;
-    hint[1] = 1;
-    hint[2] = 1;
-    hint[72] = 0;
-    hint[74] = 1;
-    auto put = [&](std::size_t first, std::size_t portable_bit, std::uint32_t call) {
-      for (std::size_t i = 0; i < 28; ++i) {
-        hint[first + i] = static_cast<std::int8_t>((call >> (27 - i)) & 1u);
-      }
-      hint[portable_bit] = (call & kHintPortable) != 0 ? 1 : 0;
-    };
-    if (from != 0) put(3, 64, from);
-    if (to != 0) put(31, 65, to);
-    hints_.push_back(hint);
-  };
-
   // Most specific first: heard station to me, anyone to me, heard station to
   // anyone.
   if (own != 0) {
-    for (std::uint32_t call : heard) directed(call, own);
-    directed(0, own);
+    for (std::uint32_t call : heard) hints_.push_back(directed_hint(call, own));
+    hints_.push_back(directed_hint(0, own));
   }
-  for (std::uint32_t call : heard) directed(call, 0);
+  for (std::uint32_t call : heard) hints_.push_back(directed_hint(call, 0));
 
   // Heard stroked callsigns (DecodeState::hint_heard_texts). Such a station
   // opens each transmission with its callsign as 50-bit text: a heartbeat or
@@ -2458,9 +2481,7 @@ void ChannelDecoder<Mode>::build_hints(dec_data const& data) {
     hint.fill(-1);
     hint[0] = 0;
     hint[1] = 0;
-    for (std::size_t i = 0; i < 50; ++i) {
-      hint[3 + i] = static_cast<std::int8_t>((text >> (49 - i)) & 1u);
-    }
+    put_field(hint, 3, 50, text);
     hint[72] = 0;
     hint[74] = 1;
     hints_.push_back(hint);
@@ -2757,21 +2778,26 @@ bool ChannelDecoder<Mode>::decode_candidate(Period& p, Candidate const& candidat
     return false;
   }
   learn_answered_station();
+  return report(p, std::move(*frame), frequency, offset, hard_errors, snr, true);
+}
 
+template <typename Mode>
+bool ChannelDecoder<Mode>::report(Period& p, Frame&& frame, float frequency, float offset,
+                                  int hard_errors, float snr, bool replace_weaker) {
   int const rounded_snr = static_cast<int>(std::round(snr));
-  auto [slot, inserted] = p.decoded.try_emplace(std::move(*frame), rounded_snr);
-  if (!inserted && slot->second >= rounded_snr) return false;
-
-  if (!inserted) slot->second = rounded_snr;
-
-  emit(events::Decoded{data.params.utc,
-                       rounded_snr,
-                       offset - Mode::start_seconds,
-                       frequency,
-                       slot->first.text,
-                       slot->first.type,
-                       1.0f - hard_errors / 60.0f,
-                       Mode::event_mode});
+  auto [slot, inserted] = p.decoded.try_emplace(std::move(frame), rounded_snr);
+  if (!inserted) {
+    if (!replace_weaker || slot->second >= rounded_snr) return false;
+    slot->second = rounded_snr;
+  }
+  p.emit(events::Decoded{p.data.params.utc,
+                         rounded_snr,
+                         offset - Mode::start_seconds,
+                         frequency,
+                         slot->first.text,
+                         slot->first.type,
+                         1.0f - hard_errors / 60.0f,
+                         Mode::event_mode});
   reported_.push_back({frequency, offset, slot->first.text});
   return true;
 }
@@ -2840,21 +2866,9 @@ void ChannelDecoder<Mode>::resubtract_round(Period& p) {
     auto frame = attempt_decode(data.params.syncStats, false, frequency, offset,
                                 hard_errors, snr, retry_rescues, emit);
     if (!frame) continue;
-
-    int const rounded_snr = static_cast<int>(std::round(snr));
-    auto [slot, inserted] = p.decoded.try_emplace(std::move(*frame), rounded_snr);
-    if (!inserted) continue;
-    learn_answered_station();
-
-    emit(events::Decoded{data.params.utc,
-                         rounded_snr,
-                         offset - Mode::start_seconds,
-                         frequency,
-                         slot->first.text,
-                         slot->first.type,
-                         1.0f - hard_errors / 60.0f,
-                         Mode::event_mode});
-    reported_.push_back({frequency, offset, slot->first.text});
+    if (report(p, std::move(*frame), frequency, offset, hard_errors, snr, false)) {
+      learn_answered_station();
+    }
   }
   std::copy(passes_left.begin(), passes_left.end(), samples_.begin());
 }
@@ -2866,52 +2880,10 @@ void ChannelDecoder<Mode>::resubtract_round(Period& p) {
 // answered station for that round.
 template <typename Mode>
 void ChannelDecoder<Mode>::tone_noise_round(Period& p) {
-  dec_data const& data = p.data;
-  EventEmitter const& emit = p.emit;
   if (p.hint_spots.empty()) return;
   prepare_baseband();
   tone_noise_ = true;
-  int tries = kToneNoiseTries;
-  std::vector<Spot> tried;
-  for (auto const& spot : p.hint_spots) {
-    if (tries <= 0) break;
-    bool seen = false;
-    for (auto const& earlier : tried) {
-      if (std::abs(earlier.first - spot.first) < 0.5f &&
-          std::abs(earlier.second - spot.second) < 0.01f) {
-        seen = true;
-        break;
-      }
-    }
-    if (seen) continue;
-    tried.push_back(spot);
-
-    float frequency = spot.first;
-    float offset = spot.second;
-    int hard_errors = -1;
-    float snr = 0.0f;
-    int no_rescues = 0;
-    tone_noise_tried_ = false;
-    auto frame = attempt_decode(data.params.syncStats, false, frequency, offset,
-                                hard_errors, snr, no_rescues, emit);
-    if (tone_noise_tried_) --tries;
-    if (!frame) continue;
-
-    int const rounded_snr = static_cast<int>(std::round(snr));
-    auto [slot, inserted] = p.decoded.try_emplace(std::move(*frame), rounded_snr);
-    if (!inserted) continue;
-    learn_answered_station();
-
-    emit(events::Decoded{data.params.utc,
-                         rounded_snr,
-                         offset - Mode::start_seconds,
-                         frequency,
-                         slot->first.text,
-                         slot->first.type,
-                         1.0f - hard_errors / 60.0f,
-                         Mode::event_mode});
-    reported_.push_back({frequency, offset, slot->first.text});
-  }
+  retry_spots(p, p.hint_spots, true, kToneNoiseTries);
   tone_noise_ = false;
 }
 
@@ -2920,95 +2892,21 @@ void ChannelDecoder<Mode>::tone_noise_round(Period& p) {
 // No subtraction. A candidate found again in a later pass is tried once.
 template <typename Mode>
 void ChannelDecoder<Mode>::answered_hint_round(Period& p) {
-  dec_data const& data = p.data;
-  EventEmitter const& emit = p.emit;
   if (answered_hints_.empty() || p.hint_spots.empty()) return;
   prepare_baseband();
   answered_only_ = true;
-  std::vector<Spot> tried;
-  for (auto const& spot : p.hint_spots) {
-    bool seen = false;
-    for (auto const& earlier : tried) {
-      if (std::abs(earlier.first - spot.first) < 0.5f &&
-          std::abs(earlier.second - spot.second) < 0.01f) {
-        seen = true;
-        break;
-      }
-    }
-    if (seen) continue;
-    tried.push_back(spot);
-
-    float frequency = spot.first;
-    float offset = spot.second;
-    int hard_errors = -1;
-    float snr = 0.0f;
-    int no_rescues = 0;
-    auto frame = attempt_decode(data.params.syncStats, false, frequency, offset,
-                                hard_errors, snr, no_rescues, emit);
-    if (!frame) continue;
-
-    int const rounded_snr = static_cast<int>(std::round(snr));
-    auto [slot, inserted] = p.decoded.try_emplace(std::move(*frame), rounded_snr);
-    if (!inserted) continue;
-
-    emit(events::Decoded{data.params.utc,
-                         rounded_snr,
-                         offset - Mode::start_seconds,
-                         frequency,
-                         slot->first.text,
-                         slot->first.type,
-                         1.0f - hard_errors / 60.0f,
-                         Mode::event_mode});
-    reported_.push_back({frequency, offset, slot->first.text});
-  }
+  retry_spots(p, p.hint_spots, false);
   answered_only_ = false;
 }
 
-// One hint per heard station (at most kHintMaxHeard, own call left out) and
-// answered station, for the reply hint round.
+// One hint per heard station and answered station, for the reply hint round.
 template <typename Mode>
-void ChannelDecoder<Mode>::build_reply_hints(dec_data const& data) {
+void ChannelDecoder<Mode>::build_reply_hints() {
   reply_hints_.clear();
-  std::uint32_t const own = data.hint_own_call & 0x0FFFFFFFu;
-  std::vector<std::uint32_t> heard;
-  for (std::uint32_t call : data.hint_heard_calls) {
-    call &= 0x0FFFFFFFu | kHintPortable;
-    std::uint32_t const base = call & 0x0FFFFFFFu;
-    if (base == 0 || base == own) continue;
-    if (std::find_if(heard.begin(), heard.end(), [&](std::uint32_t earlier) {
-          return (earlier & 0x0FFFFFFFu) == base;
-        }) != heard.end()) {
-      continue;
-    }
-    heard.push_back(call);
-    if (heard.size() == kHintMaxHeard) break;
-  }
-  for (std::uint32_t const heard_call : heard) {
-    std::uint32_t const from = heard_call & 0x0FFFFFFFu;
+  for (std::uint32_t const heard_call : heard_calls_) {
     for (std::uint32_t to : answered_calls_) {
-      if (to == from) continue;
-      // Directed frame (type 3), the sender with its "/P" flag as heard, the
-      // answered station with its flag clear, the command HEARTBEAT SNR,
-      // data flag clear, last-frame and first-frame flags set. The SNR
-      // number (payload 66-71) and the CRC stay free.
-      std::array<std::int8_t, kPayloadBits> hint;
-      hint.fill(-1);
-      hint[0] = 0;
-      hint[1] = 1;
-      hint[2] = 1;
-      for (std::size_t i = 0; i < 28; ++i) {
-        hint[3 + i] = static_cast<std::int8_t>((from >> (27 - i)) & 1u);
-        hint[31 + i] = static_cast<std::int8_t>((to >> (27 - i)) & 1u);
-      }
-      for (std::size_t i = 0; i < 5; ++i) {
-        hint[59 + i] = static_cast<std::int8_t>((kHeartbeatSnrCommand >> (4 - i)) & 1);
-      }
-      hint[64] = (heard_call & kHintPortable) != 0 ? 1 : 0;
-      hint[65] = 0;
-      hint[72] = 0;
-      hint[73] = 1;
-      hint[74] = 1;
-      reply_hints_.push_back(hint);
+      if (to == (heard_call & 0x0FFFFFFFu)) continue;
+      reply_hints_.push_back(heartbeat_reply_hint(heard_call, to));
     }
   }
 }
@@ -3019,49 +2917,12 @@ void ChannelDecoder<Mode>::build_reply_hints(dec_data const& data) {
 // in a later pass is tried once.
 template <typename Mode>
 void ChannelDecoder<Mode>::reply_hint_round(Period& p) {
-  dec_data const& data = p.data;
-  EventEmitter const& emit = p.emit;
   if (answered_calls_.empty() || p.list_spots.empty()) return;
-  build_reply_hints(data);
+  build_reply_hints();
   if (reply_hints_.empty()) return;
   prepare_baseband();
   reply_only_ = true;
-  std::vector<Spot> tried;
-  for (auto const& spot : p.list_spots) {
-    bool seen = false;
-    for (auto const& earlier : tried) {
-      if (std::abs(earlier.first - spot.first) < 0.5f &&
-          std::abs(earlier.second - spot.second) < 0.01f) {
-        seen = true;
-        break;
-      }
-    }
-    if (seen) continue;
-    tried.push_back(spot);
-
-    float frequency = spot.first;
-    float offset = spot.second;
-    int hard_errors = -1;
-    float snr = 0.0f;
-    int no_rescues = 0;
-    auto frame = attempt_decode(data.params.syncStats, false, frequency, offset,
-                                hard_errors, snr, no_rescues, emit);
-    if (!frame) continue;
-
-    int const rounded_snr = static_cast<int>(std::round(snr));
-    auto [slot, inserted] = p.decoded.try_emplace(std::move(*frame), rounded_snr);
-    if (!inserted) continue;
-
-    emit(events::Decoded{data.params.utc,
-                         rounded_snr,
-                         offset - Mode::start_seconds,
-                         frequency,
-                         slot->first.text,
-                         slot->first.type,
-                         1.0f - hard_errors / 60.0f,
-                         Mode::event_mode});
-    reported_.push_back({frequency, offset, slot->first.text});
-  }
+  retry_spots(p, p.list_spots, false);
   reply_only_ = false;
 }
 
@@ -3094,15 +2955,27 @@ void ChannelDecoder<Mode>::build_list_frames(dec_data const& data) {
 // tried once.
 template <typename Mode>
 void ChannelDecoder<Mode>::list_round(Period& p) {
-  dec_data const& data = p.data;
-  EventEmitter const& emit = p.emit;
-  if (data.hint_heard_heartbeats.empty() || p.list_spots.empty()) return;
-  build_list_frames(data);
+  if (p.data.hint_heard_heartbeats.empty() || p.list_spots.empty()) return;
+  build_list_frames(p.data);
   if (list_frames_.empty()) return;
   prepare_baseband();
   list_only_ = true;
+  retry_spots(p, p.list_spots, false);
+  list_only_ = false;
+}
+
+// The failed candidates once more, on the audio as the passes left it, with
+// no subtraction and no rescue allowance. A candidate found again in a later
+// pass (within 0.5 Hz and 0.01 s) is tried once. learn: a reported heartbeat
+// reply adds its answered station. max_tries (the tone-noise round): stop
+// after that many attempts that reached the tone-noise decoder.
+template <typename Mode>
+void ChannelDecoder<Mode>::retry_spots(Period& p, std::vector<Spot> const& spots, bool learn,
+                                       int max_tries) {
+  int tries = max_tries;
   std::vector<Spot> tried;
-  for (auto const& spot : p.list_spots) {
+  for (auto const& spot : spots) {
+    if (max_tries >= 0 && tries <= 0) break;
     bool seen = false;
     for (auto const& earlier : tried) {
       if (std::abs(earlier.first - spot.first) < 0.5f &&
@@ -3119,25 +2992,15 @@ void ChannelDecoder<Mode>::list_round(Period& p) {
     int hard_errors = -1;
     float snr = 0.0f;
     int no_rescues = 0;
-    auto frame = attempt_decode(data.params.syncStats, false, frequency, offset,
-                                hard_errors, snr, no_rescues, emit);
+    tone_noise_tried_ = false;
+    auto frame = attempt_decode(p.data.params.syncStats, false, frequency, offset,
+                                hard_errors, snr, no_rescues, p.emit);
+    if (max_tries >= 0 && tone_noise_tried_) --tries;
     if (!frame) continue;
-
-    int const rounded_snr = static_cast<int>(std::round(snr));
-    auto [slot, inserted] = p.decoded.try_emplace(std::move(*frame), rounded_snr);
-    if (!inserted) continue;
-
-    emit(events::Decoded{data.params.utc,
-                         rounded_snr,
-                         offset - Mode::start_seconds,
-                         frequency,
-                         slot->first.text,
-                         slot->first.type,
-                         1.0f - hard_errors / 60.0f,
-                         Mode::event_mode});
-    reported_.push_back({frequency, offset, slot->first.text});
+    if (report(p, std::move(*frame), frequency, offset, hard_errors, snr, false) && learn) {
+      learn_answered_station();
+    }
   }
-  list_only_ = false;
 }
 
 }  // namespace
