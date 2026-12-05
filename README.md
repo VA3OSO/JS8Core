@@ -285,7 +285,7 @@ js8core/
 │   │                    #   tables.hpp: wire identities / codebooks
 │   │                    #   varicode_policy.hpp: app behavior and power references
 │   │                    #   derived JSC text search index
-│   ├── decoder/         # legacy_decoder.cpp (JS8 decoder)
+│   ├── decoder/         # legacy_decoder.cpp (JS8 decoder), its parts by job in legacy/
 │   ├── dsp/             # flatten.cpp, resampler.cpp (JS8 modem DSP + FIR)
 │   ├── engine/          # engine.cpp (JS8 protocol engine)
 │   └── tx/              # modulator.cpp (JS8 modulator)
