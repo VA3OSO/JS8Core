@@ -108,18 +108,18 @@ constexpr float kOsdMinRunnerUpGap = 0.0025f;
 // Until 2026-12-03 it was also the near-frame rule: a frame from the last try,
 // the tone-noise retry, the list round or the answered-station hint round was
 // refused when a frame with different text was reported within 3 Hz and
-// 0.05 s of it. Made and tuned on real-style test sets only (research note,
-// S131 and S132), where two stations never share a frequency at the same
-// time. On the live band it refused real heartbeat replies sent on top of
-// another reply to the same heartbeat, such as "WD4U: KD3CAQ HEARTBEAT SNR
-// -05" 1.5 Hz from "KB1MCT: KD3CAQ HEARTBEAT SNR -05". Removed (research note,
-// section 30).
+// 0.05 s of it. Made and tuned on real-style test sets only, where two
+// stations never share a frequency at the same time. On the live band it
+// refused real heartbeat replies sent on top of another reply to the same
+// heartbeat, such as "WD4U: KD3CAQ HEARTBEAT SNR -05" 1.5 Hz from
+// "KB1MCT: KD3CAQ HEARTBEAT SNR -05". Removed; on recorded band audio
+// Normal +0.12%, Deep +0.12%, nothing lost.
 constexpr float kLastTryNearHz = 3.0f;
 // A frame that passes the CRC check is still refused, at every pass and for
 // callsign hints, when no unpacker reads it: fast data when type bit 4 is
 // set, else data, heartbeat, compound or directed (JS8Call-improved's order).
 // Such a frame would be shown as its 12 raw characters. Measured 2026-11-24
-// and 2026-11-25 (research note, S142 and S143): 0 of 18,500 live frames that
+// and 2026-11-25: 0 of 18,500 live frames that
 // 2 or more decoders agreed on and 0 of 23,004 right test-set frames are
 // unreadable; 33.5% of random frames are. On the 48 real-style sets wrong
 // frames 13 to 9 (Deep 25 to 12), no right frame lost, Deep 1 right frame
@@ -159,8 +159,7 @@ constexpr int kSecondStartMinSteps = kStepsPerSymbol;
 // last try there made 24 wrong frames for 792 right ones, every other pass 0
 // wrong for 2,561 right. With the second start time, 48 real-style sets:
 // whole messages 138,380 to 140,624 of 268,800 (+1.6%), wrong frames 12 to
-// 13; decode time +13% to +129%. Research note, section 14, "Lead 3 tested"
-// (S140).
+// 13; decode time +13% to +129%.
 constexpr float kLeftoverSyncShare = 0.8f;
 // The last try orders its search by a short, damped re-run of belief
 // propagation on the same evidence instead of the evidence alone (Zhang, Yue,
@@ -179,8 +178,9 @@ constexpr float kRefineFeedback = 0.6f;
 // candidate that failed the 3-tone reading (2026-11-20). Pass 11 is a last
 // try on it, run only when the sync tones show spread (neighbour signal at
 // least kSpreadMinShare of the centre's) and kSpreadMinSync sync tones are
-// read right by the spread reading. Measured 2026-11-19 and 2026-11-20, see
-// the research note.
+// read right by the spread reading. Measured 2026-11-19 and 2026-11-20 on
+// 10 Hz fading: at Normal speed nothing decoded before, about half after at
+// 0 to -4 dB and 28% at -8 dB; at Fast 139 to 353 of 800 messages.
 constexpr float kSpreadMinShare = 0.2f;
 constexpr int kSpreadMinSync = 9;
 // Deep only: pass 11's search is ordered with iterative demapping when a
@@ -199,8 +199,7 @@ constexpr int kSpreadDemapMinSymbolSamples = 1200;
 // +2.1%, wrong messages 3 against 4, crowded-band time +11%, so 2.5 is for
 // Deep only (Normal speed +2.0%, Fast, Turbo and Slow +1.0% to +1.1%, the
 // same wrong messages, crowded-band time +9%). The wide spread reading is not
-// scaled: at 1.4 and above the 10 Hz fading sets lost messages. See the
-// research note, section 13.
+// scaled: at 1.4 and above the 10 Hz fading sets lost messages.
 constexpr double kSpreadBoldness = 1.4;
 constexpr double kSpreadBoldnessDeep = 2.5;
 
@@ -211,7 +210,7 @@ constexpr double kSpreadBoldnessDeep = 2.5;
 // bins at least kWideReach + 2 tones away. It replaces the spread reading
 // when its own neighbour share is at least kWideMinShare. On 10 Hz fading it
 // added 33% to 38% more messages, with fewer wrong-message chances; at Fast
-// (tones 10 Hz apart) it lost messages. See the research note.
+// (tones 10 Hz apart) it lost messages.
 //
 // The reach is the same in Hz at Normal and Slow, 12.5 Hz each side: 2 tones
 // at Normal, 4 at Slow (tones 3.125 Hz apart). WSJT-X's Q65 likewise sizes its
@@ -248,7 +247,6 @@ inline constexpr int kWideBins = kWideHigh<Mode> - kWideLow<Mode> + 1;
 // right. Measured on 10 Hz fading: Normal mode +11% at Normal speed and
 // 49 -> 68 of 800 at Slow, with no losses; Deep also +5.9% on ordinary sets,
 // at 1.9 times the wrong-message chances and 1.6 times the crowded-band time.
-// See the research note.
 constexpr int kFitSmoothReach = 2;
 constexpr std::array<double, 2 * kFitSmoothReach + 1> kFitSmoothWeights{
     0.0625, 0.25, 0.375, 0.25, 0.0625};
@@ -264,7 +262,6 @@ constexpr int kWeakSyncMinSpread = 7;
 // live Normal periods: +30 frames (23 that no decoder got), 0 lost; on the 48
 // real-traffic sets +313 right frames, wrong 9 -> 10, 2 right frames lost;
 // in Deep +224 right frames, wrong 12 -> 12, 8 right frames lost.
-// See the research note, section 17.
 constexpr int kLocalNoiseMinSync = 14;
 constexpr int kLocalNoiseReach = 1;
 
@@ -286,7 +283,6 @@ constexpr int kLocalNoiseReach = 1;
 // Deep +0.14%, nothing lost, no wrong frame on a made-up heard list or on
 // noise; processor time +2.8% to +3.2% Normal, +1.7% Deep; 48 lab sets
 // +0.11% right frames, wrong frames 0.0025% to 0.0030% of frames shown.
-// Research note, sections 24 and 26.
 constexpr float kDeadStartNoiseFactor = 5.0f;
 constexpr int kDeadStartWindow = 7;
 constexpr float kDeadStartLevelShare = 0.75f;
@@ -299,7 +295,7 @@ constexpr int kDeadStartMinAlive = 24;
 // Tone-noise retry (2026-11-28). The readings above score every tone of a
 // symbol against one noise level. With interference on one or a few of the 8
 // tones, or a noise burst on some symbols, the hit tones give a few large,
-// wrong bit scores that stall belief propagation (research note, section 19).
+// wrong bit scores that stall belief propagation.
 // A candidate with at least kOsdMinSyncMatches of its 21 sync tones matching
 // that fails every pass (local-noise retry included) is decoded once more
 // after the passes, on the audio they leave, with no subtraction: belief
@@ -318,9 +314,9 @@ constexpr int kToneNoiseTries = 4;
 // frame with a smoothing window of kFilterSymbols symbols, which averages out
 // noise but follows a fading signal slowly; what a strong fading signal leaves
 // behind can hide a weak frame next to it. In every sort of the live misses
-// the largest group decoded with a window of kFilterLength samples instead
-// (research note, sections 15 and 19). Most of those frames show too few sync
-// tones next to the strong frame's leftover to be a candidate at all. So after
+// the largest group decoded with a window of kFilterLength samples instead.
+// Most of those frames show too few sync tones next to the strong frame's
+// leftover to be a candidate at all. So after
 // the passes every subtraction of a frame at kResubtractMinSnr or stronger is
 // put back and done again, in the same order, with the kFilterLength window
 // (a weaker frame leaves too little behind; on the live clips of 2026-11-29,
@@ -358,12 +354,11 @@ constexpr float kResubtractMinSnr = -10.0f;
 // reading's. The best frame is kept when its score is at most kListMaxShare
 // and the runner-up's is at least kListMinRunnerUp times larger. No LDPC
 // decode, and the CRC gives no protection: every listed frame is a valid
-// frame. Limits from the test of 2026-11-22 (research note, section 13).
+// frame. Limits from the list-matching test of 2026-11-22.
 // Tested on 1,420 saved live periods with the heartbeats js8core-plus decoded
 // in the 24 hours before each (median 103 frames, largest 139): Normal +0.20%
 // frames for +1.1% processor, Deep +0.16% for +0.2%, none lost; no frame with
 // a made-up list (the callsigns changed) and none on 1,600 noise-only files.
-// Research note, section 28.
 constexpr int kListMinSync = 7;
 constexpr float kListMaxShare = 0.16f;
 constexpr float kListMinRunnerUp = 1.5f;
@@ -384,7 +379,7 @@ constexpr std::size_t kListMaxHeartbeats = 150;
 // periods: Normal mode +110 frames on 3,664 (+3.0%), none lost, no hint
 // result failed the CRC check; Deep +184 on 3,728 (+4.9%), none lost, 698
 // hint results failed the CRC check (each a 1 in 4,096 chance of a wrong
-// frame). See the research note, section 18.
+// frame).
 constexpr int kHeartbeatSnrCommand = 29;
 
 // Frame read length (2026-11-22). The channel holds ds_fft_out samples, but
@@ -398,7 +393,7 @@ constexpr int kHeartbeatSnrCommand = 29;
 // (Normal speed), +5.1% (Fast), +17.2% (Turbo), real-style traffic +1.1%;
 // wrong-message chances 4% to 43% fewer. Slow gained 0.7% for 15% to 20% more
 // wrong-message chances, so Slow, and mode I (not tested), keep the old
-// length. See the research note, section 13.
+// length.
 constexpr int kFrameReadSamples = 2812;
 template <typename Mode>
 inline constexpr int kReadSamples =
@@ -425,7 +420,7 @@ constexpr std::size_t kHintMaxHeard = 32;
 // at 0.5 s, 99 (0.51%), and 3 real hint frames were lost (moves of 0.50 to
 // 0.57 s). The known wrong hint frames were 2.2 s to 3.7 s off.
 // The hints also carry each station's "/P" flag (payload 64 from, 65 to),
-// which they had left free. See the research note, section 20.
+// which they had left free.
 constexpr float kHintMaxTimeMove = 1.0f;
 
 // Largest number of data symbols per block for noncoherent block detection
@@ -2374,8 +2369,8 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
     // No last try in the leftover pass (see kLeftoverSyncShare).
     if (pass >= 8 && a.how.round == Round::leftover) continue;
     // Retired 2026-11-20: belief propagation on the 2-tone reading added 4
-    // of 3,132 messages once pass 7's iterative demapping was in (research
-    // note, section 5). The 2-tone reading is still built for pass 9.
+    // of 3,132 messages once pass 7's iterative demapping was in. The 2-tone
+    // reading is still built for pass 9.
     if (pass == 6) continue;
     if (!(pass >= 8 ? last_try(a, pass) : belief_pass(a, pass))) continue;
     a.snr = -99.0f;
@@ -2510,7 +2505,9 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
   int& hard_errors = a.hard_errors;
 
   // No callsign hints in the dead-start retry: on its weighted reading too
-  // little is left to check a hint's guess (research note, section 24).
+  // little is left to check a hint's guess. Tested with hints on 1,420 saved
+  // live periods: 2 of the 25 frames gained named a callsign heard in no
+  // other live frame, and a made-up heard list gave 1 wrong frame.
   if (a.how.retry == Retry::dead_start) return std::nullopt;
   Round const round = a.how.round;
   auto const& active_hints = round == Round::answered_hints ? answered_hints_

@@ -33,7 +33,7 @@ class CallsignHints {
   // (DecodeState::hint_heard_heartbeats). 1 hour since 2026-12-03 (Rob): a
   // remembered heartbeat carries its grid, and an old one could show a grid
   // the station no longer sends. Tested with 24 hours: a median of 103
-  // frames, at most 139 (research note, sections 28 and 33).
+  // frames, at most 139.
   static constexpr int kHeartbeatHours = 1;
   static constexpr std::size_t kMaxHeartbeats = 150;
   // Packed callsigns at or above this value stand for groups and
