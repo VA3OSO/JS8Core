@@ -182,11 +182,7 @@ void ChannelDecoder<Mode>::read_bits(Attempt& a) {
 
   weigh_dead_start(a);
 
-  // Readings are scaled to unit spread, then multiplied by this factor.
-  // Deep uses 6.0: measured 2026-11-19, it decodes a few more messages on
-  // fading and crowded sets, loses none and adds no wrong messages, but a
-  // crowded band takes about 1.4 times as long, so Normal keeps 2.83.
-  a.scale = deep_ ? 6.0f : 2.83f;
+  a.scale = deep_ ? kReadingScaleDeep : kReadingScale;
 
   if (a.how.retry == Retry::local_noise) divide_by_local_noise(a);
 

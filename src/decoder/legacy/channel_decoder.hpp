@@ -142,16 +142,17 @@ class ChannelDecoder {
     // round.
     std::vector<Spot> hint_spots;
     std::vector<Spot> list_spots;
-    int rescue_budget = 32;
+    int rescue_budget = kRescueBudget;
   };
 
-  // The round a decode attempt belongs to. pass: passes 1 to 3. leftover:
-  // pass 4, with no last try (see kLeftoverSyncShare). The other rounds run
+  // The round a decode attempt belongs to. pass: an ordinary pass. leftover:
+  // the leftover pass, with no last try (see kLeftoverSyncShare). The other
+  // rounds run
   // after the passes, with no subtraction: resubtract (see kResubtractTones)
   // decodes as the passes do; tone_noise (see kToneNoiseSpread), list (see
   // kListMaxShare) and the two hint rounds run only their own decoder.
   enum class Round { pass, leftover, resubtract, tone_noise, answered_hints, reply_hints, list };
-  // In passes 1 to 4, a candidate that fails is retried: smooth_fit (Deep,
+  // In the passes, a candidate that fails is retried: smooth_fit (Deep,
   // see kFitSmoothShare), local_noise (see kLocalNoiseMinSync), dead_start
   // (see kDeadStartNoiseFactor).
   enum class Retry { none, smooth_fit, local_noise, dead_start };
@@ -231,7 +232,7 @@ class ChannelDecoder {
   };
 
   // What one attempt found: the frame, if any, where, and its payload; and the
-  // fit and readings the retries in passes 1 to 4 go by. When fitted is false
+  // fit and readings the retries in the passes go by. When fitted is false
   // (the smoothed-fit retry stopped, see Try), the values after it say nothing.
   struct Result {
     std::optional<Frame> frame;
@@ -249,8 +250,8 @@ class ChannelDecoder {
     bool tone_noise_tried;
   };
 
-  // One decode attempt at frequency and offset. rescue_budget: pass 5's
-  // allowance (see decode_passes), shared or a copy.
+  // One decode attempt at frequency and offset. rescue_budget: the rescue
+  // step's allowance (see kRescueBudget), shared or a copy.
   Result attempt_decode(Period const& p, Try const& how, float frequency, float offset,
                         int& rescue_budget);
   std::optional<Frame> run_steps(Attempt& a);
@@ -273,8 +274,8 @@ class ChannelDecoder {
   void build_spread(Attempt& a);
   bool wide_reading(Attempt const& a, std::vector<float>& wide_energy,
                     std::array<double, kWideReach<Mode> + 1>& wide_weight) const;
-  // Decode routes: the list round, the tone-noise retry, passes 1-11 and the
-  // callsign hints.
+  // Decode routes: the list round, the tone-noise retry, the decode steps
+  // and the callsign hints.
   std::optional<Frame> decode_list(Attempt& a);
   std::optional<Frame> decode_tone_noise(Attempt& a);
   bool tone_noise_reading(Attempt const& a, std::array<float, 3 * kDataSymbols>& tone_llr) const;
@@ -294,9 +295,24 @@ class ChannelDecoder {
                                [static_cast<std::size_t>(column)]
                       : -1;
   }
+  // The belief propagation steps of decode_passes, in the order they run:
+  // on the amplitude reading; on the logarithmic reading; on the amplitude
+  // reading with its first kErasedBits bits erased, then with the next
+  // kErasedBits erased as well; the rescue step (see kRescueBudget); and the
+  // block step, on the 3-tone reading and then the spread reading.
+  enum class Belief { amplitude, logarithmic, erased_first, erased_second, rescue, block };
+  // The last tries of decode_passes, in the order they run: ordered
+  // statistics decoding on the one-tone, 2-tone, 3-tone and spread readings.
+  enum class LastTry { one_tone, two_tone, three_tone, spread };
   std::optional<Frame> decode_passes(Attempt& a);
-  bool belief_pass(Attempt& a, int pass);
-  bool last_try(Attempt& a, int pass);
+  bool belief_step(Attempt& a, Belief step);
+  bool last_try(Attempt& a, LastTry reading);
+  // Whether a belief propagation result is within the limits every step
+  // shares (see kBeliefErrorLimit).
+  static bool belief_plausible(Attempt const& a) {
+    return a.hard_errors >= 0 && a.hard_errors < kBeliefErrorLimit &&
+           !(a.sync < kLowSyncScore && a.hard_errors > kLowSyncMaxErrors);
+  }
   std::optional<Frame> decode_hints(Attempt& a);
   // Reports a CRC-valid payload: sync event, frame text, subtraction and SNR.
   std::optional<Frame> finish(Attempt& a);
@@ -326,7 +342,10 @@ class ChannelDecoder {
 
   void load_samples(dec_data const& data, int pos, int count);
   void run_passes(Period& p);
-  // One candidate of passes 1 to 4 with its retries; true when it reports a
+  // One search for candidates and a decode of each; false when it finds no
+  // candidates or decodes nothing new.
+  bool search_pass(Period& p, Round round, bool subtract);
+  // One candidate of a pass with its retries; true when it reports a
   // new frame or a stronger copy of one.
   bool decode_candidate(Period& p, Candidate const& candidate, Try const& plain);
   void resubtract_round(Period& p);
@@ -337,7 +356,7 @@ class ChannelDecoder {
   void build_list_frames(dec_data const& data);
   void list_round(Period& p);
   // Reports a decoded frame unless the period already has it; with
-  // replace_weaker (passes 1 to 4) a stronger copy is reported again with its
+  // replace_weaker (the passes) a stronger copy is reported again with its
   // new SNR. True when the frame was reported.
   bool report(Period& p, Frame&& frame, float frequency, float offset, int hard_errors,
               float snr, bool replace_weaker);

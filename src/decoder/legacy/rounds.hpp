@@ -63,54 +63,46 @@ void ChannelDecoder<Mode>::load_samples(dec_data const& data, int pos, int count
   }
 }
 
-// Passes 1 to 3 as before; pass 4 is the leftover pass (see
-// kLeftoverSyncShare). When the ordinary passes stop early (no candidates,
-// or a pass that decoded nothing new), the leftover pass still runs.
+// The ordinary passes, then the leftover pass (see kLeftoverSyncShare). An
+// ordinary pass that finds no candidates or decodes nothing new ends the
+// ordinary passes; the leftover pass always runs.
 template <typename Mode>
 void ChannelDecoder<Mode>::run_passes(Period& p) {
-  dec_data const& data = p.data;
-  for (int pass = 1; pass <= 4; ++pass) {
-    bool const leftover = pass == 4;
-    auto candidates =
-        leftover ? find_candidates(data.params.nfa, data.params.nfb,
-                                   kMinSync * kLeftoverSyncShare, kMinSync)
-                 : find_candidates(data.params.nfa, data.params.nfb, kMinSync,
-                                   std::numeric_limits<float>::infinity());
-    if (candidates.empty()) {
-      if (!leftover) {
-        pass = 3;
-        continue;
-      }
-      break;
-    }
-
-    int const preferred = data.params.nfqso;
-    std::sort(candidates.begin(), candidates.end(),
-              [preferred](Candidate const& a, Candidate const& b) {
-                float const da = std::abs(a.frequency - preferred);
-                float const db = std::abs(b.frequency - preferred);
-                if (da < 10.0f && db >= 10.0f) return true;
-                if (db < 10.0f && da >= 10.0f) return false;
-                return std::tie(da, a.frequency) < std::tie(db, b.frequency);
-              });
-
-    prepare_baseband();
-
-    Try const plain{.round = leftover ? Round::leftover : Round::pass, .subtract = pass < 3};
-    bool improved = false;
-
-    for (auto const& candidate : candidates) {
-      if (decode_candidate(p, candidate, plain)) improved = true;
-    }
-
-    if (!improved) {
-      if (!leftover) {
-        pass = 3;
-        continue;
-      }
-      break;
-    }
+  for (int pass = 0; pass < kOrdinaryPasses; ++pass) {
+    if (!search_pass(p, Round::pass, pass < kSubtractingPasses)) break;
   }
+  search_pass(p, Round::leftover, false);
+}
+
+template <typename Mode>
+bool ChannelDecoder<Mode>::search_pass(Period& p, Round round, bool subtract) {
+  dec_data const& data = p.data;
+  auto candidates =
+      round == Round::leftover
+          ? find_candidates(data.params.nfa, data.params.nfb, kMinSync * kLeftoverSyncShare,
+                            kMinSync)
+          : find_candidates(data.params.nfa, data.params.nfb, kMinSync,
+                            std::numeric_limits<float>::infinity());
+  if (candidates.empty()) return false;
+
+  int const preferred = data.params.nfqso;
+  std::sort(candidates.begin(), candidates.end(),
+            [preferred](Candidate const& a, Candidate const& b) {
+              float const da = std::abs(a.frequency - preferred);
+              float const db = std::abs(b.frequency - preferred);
+              if (da < kPreferredHz && db >= kPreferredHz) return true;
+              if (db < kPreferredHz && da >= kPreferredHz) return false;
+              return std::tie(da, a.frequency) < std::tie(db, b.frequency);
+            });
+
+  prepare_baseband();
+
+  Try const plain{.round = round, .subtract = subtract};
+  bool improved = false;
+  for (auto const& candidate : candidates) {
+    if (decode_candidate(p, candidate, plain)) improved = true;
+  }
+  return improved;
 }
 
 template <typename Mode>
@@ -169,7 +161,7 @@ bool ChannelDecoder<Mode>::report(Period& p, Frame&& frame, float frequency, flo
                          frequency,
                          slot->first.text,
                          slot->first.type,
-                         1.0f - hard_errors / 60.0f,
+                         1.0f - hard_errors / static_cast<float>(kBeliefErrorLimit),
                          Mode::event_mode});
   reported_.push_back({frequency, offset, slot->first.text});
   return true;
@@ -292,8 +284,7 @@ void ChannelDecoder<Mode>::list_round(Period& p) {
 
 // The failed candidates once more in a round after the passes, on the audio
 // as the passes left it, with no subtraction and no rescue allowance. A
-// candidate found again in a later pass (within 0.5 Hz and 0.01 s) is tried
-// once. In the tone-noise round only, a reported heartbeat reply adds its
+// candidate found again in a later pass (see kSameSpotHz) is tried once. In the tone-noise round only, a reported heartbeat reply adds its
 // answered station for the hint rounds, and the round stops after
 // kToneNoiseTries attempts that reached its decoder.
 template <typename Mode>
@@ -306,8 +297,8 @@ void ChannelDecoder<Mode>::retry_spots(Period& p, std::vector<Spot> const& spots
     if (tone_noise && tries <= 0) break;
     bool seen = false;
     for (auto const& earlier : tried) {
-      if (std::abs(earlier.first - spot.first) < 0.5f &&
-          std::abs(earlier.second - spot.second) < 0.01f) {
+      if (std::abs(earlier.first - spot.first) < kSameSpotHz &&
+          std::abs(earlier.second - spot.second) < kSameSpotSeconds) {
         seen = true;
         break;
       }

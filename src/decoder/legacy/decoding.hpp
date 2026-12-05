@@ -37,9 +37,9 @@ std::optional<Frame> ChannelDecoder<Mode>::run_steps(Attempt& a) {
   a.fitted = true;
   read_tones(a);
 
-  // 6 or fewer: dropped, except at Normal and Slow speeds, where the spread
-  // reading decides just before the decode passes (see kWeakSyncMinSpread).
-  bool const weak_sync = a.sync_matches <= 6;
+  // Dropped, except at Normal and Slow speeds, where the spread reading
+  // decides just before the decode steps (see kWeakSyncMinSpread).
+  bool const weak_sync = a.sync_matches < kMinSyncMatches;
   if (weak_sync && !smooth_speed) return std::nullopt;
   if (a.sync_stats && !weak_sync) emit_candidate(a);
 
@@ -120,42 +120,37 @@ std::optional<Frame> ChannelDecoder<Mode>::finish(Attempt& a) {
   return Frame{type, text};
 }
 
-// Passes 1-5: belief propagation on the standard metrics. Pass 6: retired
-// (see below). Pass 7: belief propagation on the 3-tone block metrics, then
-// on the spread reading with iterative demapping. Passes 8-10:
-// ordered statistics decoding on the standard, 2-tone and 3-tone metrics,
-// as a last resort. Pass 9 runs only with deep decoding: on 400 noise-only
-// files (2026-11-19) it added 32 results reaching the CRC check to the 66 of
-// passes 8 and 10, about 1.5 times the chance of a wrong message. Belief
-// propagation (passes 1-7) brought no noise result to the CRC check.
+// The decode steps of one candidate, in the order they run: six belief
+// propagation steps (see Belief), then up to four last tries (ordered
+// statistics decoding, see LastTry), as a last resort. The first result that
+// passes its limits, the CRC check and the readable check is the frame.
+//
+// Belief propagation on the 2-tone reading used to run before the block
+// step. Retired 2026-11-20: it added 4 of 3,132 messages once the block
+// step's iterative demapping was in. The 2-tone reading is still built for
+// the 2-tone last try.
+//
+// The 2-tone last try runs only with deep decoding: on 400 noise-only files
+// (2026-11-19) it added 32 results reaching the CRC check to the 66 of the
+// one-tone and 3-tone last tries, about 1.5 times the chance of a wrong
+// message. Belief propagation brought no noise result to the CRC check.
 template <typename Mode>
 std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
   bool const dead_start = a.how.retry == Retry::dead_start;
-  for (int pass = 1; pass <= 11; ++pass) {
-    if (pass == 9 && !deep_) continue;
-    // The dead-start retry runs passes 1 to 5 and 8 only.
-    if (dead_start && (pass == 7 || pass >= 9)) continue;
-    // No last try in the leftover pass (see kLeftoverSyncShare).
-    if (pass >= 8 && a.how.round == Round::leftover) continue;
-    // Retired 2026-11-20: belief propagation on the 2-tone reading added 4
-    // of 3,132 messages once pass 7's iterative demapping was in. The 2-tone
-    // reading is still built for pass 9.
-    if (pass == 6) continue;
-    if (!(pass >= 8 ? last_try(a, pass) : belief_pass(a, pass))) continue;
+
+  for (Belief step : {Belief::amplitude, Belief::logarithmic, Belief::erased_first,
+                      Belief::erased_second, Belief::rescue, Belief::block}) {
+    // The dead-start retry runs the one-tone steps only.
+    if (dead_start && step == Belief::block) continue;
+    if (!belief_step(a, step)) continue;
     a.snr = -99.0f;
+    if (all_zero(a.codeword)) continue;
 
-    if (std::all_of(a.codeword.begin(), a.codeword.end(),
-                    [](std::int8_t bit) { return bit == 0; })) {
-      continue;
-    }
-
-    // Ordered statistics results were judged by their own limits above.
-    bool const acceptable = pass >= 8 ? a.hard_errors >= 0 :
-        a.hard_errors >= 0 && a.hard_errors < 60 &&
-        !(a.sync < 2.0f && a.hard_errors > 35) &&
-        !(pass > 2 && a.hard_errors > 39) &&
-        !(pass == 4 && a.hard_errors > 30);
-
+    bool const early = step == Belief::amplitude || step == Belief::logarithmic;
+    bool const acceptable =
+        belief_plausible(a) &&
+        !(!early && a.hard_errors > kLaterStepMaxErrors) &&
+        !(step == Belief::erased_second && a.hard_errors > kSecondErasureMaxErrors);
     if (!acceptable) {
       a.hard_errors = -1;
       continue;
@@ -163,21 +158,34 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
 
     if (!decoder::crc_ok(a.payload)) continue;
     if (!frame_readable(a.payload)) continue;
+    return finish(a);
+  }
 
+  // No last try in the leftover pass (see kLeftoverSyncShare).
+  if (a.how.round == Round::leftover) return std::nullopt;
+
+  for (LastTry reading :
+       {LastTry::one_tone, LastTry::two_tone, LastTry::three_tone, LastTry::spread}) {
+    if (reading == LastTry::two_tone && !deep_) continue;
+    // The dead-start retry runs the one-tone last try only.
+    if (dead_start && reading != LastTry::one_tone) continue;
+    // A result that last_try accepts has passed its own limits.
+    if (!last_try(a, reading)) continue;
+    a.snr = -99.0f;
+    if (all_zero(a.codeword)) continue;
+
+    if (!decoder::crc_ok(a.payload)) continue;
+    if (!frame_readable(a.payload)) continue;
     return finish(a);
   }
   return std::nullopt;
 }
 
-// Passes 1 to 5 and 7: belief propagation. Pass 1 on the amplitude reading,
-// pass 2 on the logarithmic one, passes 3 and 4 on the amplitude reading
-// with its first 24 bits erased and then also the next 24, pass 5 on the
-// untouched amplitude reading made 1.5 times bolder, pass 7 on the 3-tone
-// block reading and then the spread reading. False when the pass does not
+// One belief propagation step (see Belief). False when the step does not
 // run.
 template <typename Mode>
-bool ChannelDecoder<Mode>::belief_pass(Attempt& a, int pass) {
-  if (pass == 7) {
+bool ChannelDecoder<Mode>::belief_step(Attempt& a, Belief step) {
+  if (step == Belief::block) {
     build_block_llr(a, 3, a.block_llr);
     a.hard_errors = decoder::belief_propagation(a.block_llr, a.payload, a.codeword);
     if (a.hard_errors < 0) {
@@ -186,65 +194,73 @@ bool ChannelDecoder<Mode>::belief_pass(Attempt& a, int pass) {
       // tone on its own.
       build_spread(a);
       if (a.spread_ready) {
-        a.hard_errors = decoder::belief_propagation(a.spread_llr, a.payload, a.codeword, 60, true,
-                                                  &a.spread_scores);
+        a.hard_errors = decoder::belief_propagation(a.spread_llr, a.payload, a.codeword,
+                                                    kDemapIterations, true, &a.spread_scores);
       }
     }
     return true;
   }
-  if (pass == 5) {
+  if (step == Belief::rescue) {
     // Rare weak candidates may need more iterations after the early-stall
     // heuristic fires. Bound that work per receive frame and require solid
     // fine Costas synchronization rather than lowering sync thresholds.
-    if (a.sync_matches < 9 || a.rescue_budget <= 0) return false;
+    if (a.sync_matches < kRescueMinSyncMatches || a.rescue_budget <= 0) return false;
     --a.rescue_budget;
     std::array<float, 3 * kDataSymbols> rescue_llr = a.pristine_amplitude_llr;
-    for (auto& value : rescue_llr) value *= 1.5f;
-    a.hard_errors = decoder::belief_propagation(rescue_llr, a.payload, a.codeword, 150, false);
+    for (auto& value : rescue_llr) value *= kRescueBoldness;
+    a.hard_errors = decoder::belief_propagation(rescue_llr, a.payload, a.codeword,
+                                                kRescueIterations, false);
     return true;
   }
-  if (pass == 3) std::fill(a.amplitude_llr.begin(), a.amplitude_llr.begin() + 24, 0.0f);
-  if (pass == 4) std::fill(a.amplitude_llr.begin() + 24, a.amplitude_llr.begin() + 48, 0.0f);
-  a.hard_errors = decoder::belief_propagation(pass == 2 ? a.logarithmic_llr : a.amplitude_llr,
-                                            a.payload, a.codeword);
+  // The erasures stay in place for the steps after them.
+  if (step == Belief::erased_first) {
+    std::fill(a.amplitude_llr.begin(), a.amplitude_llr.begin() + kErasedBits, 0.0f);
+  }
+  if (step == Belief::erased_second) {
+    std::fill(a.amplitude_llr.begin() + kErasedBits, a.amplitude_llr.begin() + 2 * kErasedBits,
+              0.0f);
+  }
+  a.hard_errors = decoder::belief_propagation(
+      step == Belief::logarithmic ? a.logarithmic_llr : a.amplitude_llr, a.payload, a.codeword);
   return true;
 }
 
-// Passes 8 to 11, the last try: ordered statistics decoding on the one-tone
-// (8), 2-tone (9), 3-tone (10) and spread (11) readings. Ordered statistics
-// decoding always returns its closest codeword, so accept it only with good
-// Costas sync and a small discrepancy relative to the total evidence; the
-// CRC check still applies. On noise-only audio these two limits pass about
-// 3% of attempts before the CRC. Pass 11 uses the spread reading's own sync
-// count. False when the pass does not run or its result fails these limits.
+// One last try (see LastTry): ordered statistics decoding on one reading.
+// Ordered statistics decoding always returns its closest codeword, so accept
+// it only with good Costas sync and a small discrepancy relative to the
+// total evidence; the CRC check still applies. On noise-only audio these two
+// limits pass about 3% of attempts before the CRC. The spread last try uses
+// the spread reading's own sync count. False when the last try does not run
+// or its result fails these limits.
 template <typename Mode>
-bool ChannelDecoder<Mode>::last_try(Attempt& a, int pass) {
-  if (pass <= 10 && a.sync_matches < kOsdMinSyncMatches) return false;
-  if (pass == 10 && !deep_ && a.sync_matches < kBlockOsdMinSyncMatches) return false;
-  if (pass == 11) {
+bool ChannelDecoder<Mode>::last_try(Attempt& a, LastTry reading) {
+  bool const spread = reading == LastTry::spread;
+  if (!spread && a.sync_matches < kOsdMinSyncMatches) return false;
+  if (reading == LastTry::three_tone && !deep_ && a.sync_matches < kBlockOsdMinSyncMatches) {
+    return false;
+  }
+  if (spread) {
     build_spread(a);
     if (a.spread_share < kSpreadMinShare || a.spread_sync < kSpreadMinSync) return false;
   }
-  if (pass == 9) build_block_llr(a, 2, a.block2_llr);
-  auto const& evidence_llr = pass == 8 ? a.pristine_amplitude_llr
-                           : pass == 9 ? a.block2_llr
-                           : pass == 10 ? a.block_llr : a.spread_llr;
+  if (reading == LastTry::two_tone) build_block_llr(a, 2, a.block2_llr);
+  auto const& evidence_llr = reading == LastTry::one_tone     ? a.pristine_amplitude_llr
+                             : reading == LastTry::two_tone   ? a.block2_llr
+                             : reading == LastTry::three_tone ? a.block_llr
+                                                              : a.spread_llr;
   float discrepancy = 0.0f;
   float runner_up = 0.0f;
   float evidence = 0.0f;
   for (float value : evidence_llr) evidence += std::abs(value);
+  // Deep, the spread last try, tones 10 Hz apart or closer (not Turbo): the
+  // ordering rounds also redo the tone reading (iterative demapping).
+  // Candidates are still scored against the plain spread reading.
+  bool const demap = deep_ && spread && Mode::nsps >= kSpreadDemapMinSymbolSamples;
   std::array<float, 3 * kDataSymbols> refined{};
-  if (kRefineRounds > 0) {
-    // Deep, pass 11, tones 10 Hz apart or closer (not Turbo): the
-    // ordering rounds also redo the tone reading (iterative demapping).
-    // Candidates are still scored against the plain spread reading.
-    bool const demap = deep_ && pass == 11 && Mode::nsps >= kSpreadDemapMinSymbolSamples;
-    decoder::refine_reliabilities(evidence_llr, kRefineRounds, kRefineFeedback, refined,
-                                  demap ? &a.spread_scores : nullptr);
-  }
+  decoder::refine_reliabilities(evidence_llr, kRefineRounds, kRefineFeedback, refined,
+                                demap ? &a.spread_scores : nullptr);
   a.hard_errors = decoder::ordered_statistics_decode(
-      evidence_llr, a.payload, a.codeword, kOsdOrder, &discrepancy, true, &runner_up,
-      kRefineRounds > 0 ? &refined : nullptr);
+      evidence_llr, a.payload, a.codeword, kOsdOrder, &discrepancy, true, &runner_up, &refined);
   if (a.hard_errors < 0 || evidence <= 0.0f || discrepancy > kOsdMaxDiscrepancy * evidence) {
     return false;
   }
@@ -261,10 +277,7 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_tone_noise(Attempt& a) {
   a.tone_noise_tried = true;
   a.hard_errors = decoder::belief_propagation(tone_llr, a.payload, a.codeword);
   a.snr = -99.0f;
-  bool const acceptable = a.hard_errors >= 0 && a.hard_errors < 60 &&
-                          !(a.sync < 2.0f && a.hard_errors > 35) &&
-                          !std::all_of(a.codeword.begin(), a.codeword.end(),
-                                       [](std::int8_t bit) { return bit == 0; }) &&
+  bool const acceptable = belief_plausible(a) && !all_zero(a.codeword) &&
                           decoder::crc_ok(a.payload) && frame_readable(a.payload);
   if (!acceptable) {
     a.hard_errors = -1;
@@ -356,7 +369,7 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
       strongest = std::max(strongest, std::abs(value));
     }
     if (evidence <= 0.0f) continue;
-    float const certain = 4.0f * strongest + 10.0f;
+    float const certain = kHintCertainFactor * strongest + kHintCertainExtra;
 
     for (auto const& hint : active_hints) {
       auto hinted_llr = *evidence_llr;
@@ -367,14 +380,15 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
 
       // The hinted bits must survive, and a directed frame must be well
       // formed: its 6-bit number field (payload 66-71) is 0 unless the 5-bit
-      // command (payload 59-63) is SNR (25) or HEARTBEAT SNR (29).
+      // command (payload 59-63) is SNR or HEARTBEAT SNR.
       auto keeps_hint = [&] {
         for (std::size_t bit = 0; bit < kPayloadBits; ++bit) {
           if (hint[bit] >= 0 && a.payload[bit] != hint[bit]) return false;
         }
         if (!is_directed(a.payload)) return true;
         auto const command = field(a.payload, 59, 5);
-        return field(a.payload, 66, 6) == 0 || command == 25 || command == 29;
+        return field(a.payload, 66, 6) == 0 || command == kSnrCommand ||
+               command == kHeartbeatSnrCommand;
       };
       auto within_limit = [&] {
         float discrepancy = 0.0f;
@@ -395,13 +409,13 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
       // ordered statistics decoding. Hint round, Deep: as the callsign hints.
       bool const block = evidence_llr == &a.block_llr;
       bool const safe_round = hint_round(round) && !deep_;
-      for (int method = (block && !safe_round) ? 1 : 0; method < 2; ++method) {
-        if (safe_round && method == 1) continue;
+      for (bool ordered : {false, true}) {
+        if (ordered ? safe_round : (block && !safe_round)) continue;
         float unused = 0.0f;
-        int const result = method == 0
-            ? decoder::belief_propagation(hinted_llr, a.payload, a.codeword)
-            : decoder::ordered_statistics_decode(hinted_llr, a.payload, a.codeword,
-                                                 kOsdOrder, &unused);
+        int const result = ordered
+            ? decoder::ordered_statistics_decode(hinted_llr, a.payload, a.codeword,
+                                                 kOsdOrder, &unused)
+            : decoder::belief_propagation(hinted_llr, a.payload, a.codeword);
         if (result < 0 || !keeps_hint() || !decoder::crc_ok(a.payload) ||
             !frame_readable(a.payload) || !within_limit() ||
             !sender_time_ok(a.payload, a.offset)) {

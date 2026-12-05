@@ -85,14 +85,20 @@ bool is_directed(std::array<std::int8_t, N> const& payload) {
   return field(payload, 0, 3) == 3;
 }
 
+// True when every bit is 0. Such a result is not taken as a frame.
+template <std::size_t N>
+bool all_zero(std::array<std::int8_t, N> const& bits) {
+  return std::all_of(bits.begin(), bits.end(), [](std::int8_t bit) { return bit == 0; });
+}
+
 // Ordered statistics decoding limits, set on synthetic Normal-speed signals
 // and noise-only audio (2026-11-18): order 2, at least 9 of 21 Costas tones
-// matching, and a discrepancy of at most 6.5% of the total |LLR|. The
-// last-try passes (8 to 10) also search 3 and 4 flips through the
-// preprocessing rules (ldpc.cpp).
+// matching, and a discrepancy of at most 6.5% of the total |LLR|. The last
+// tries also search 3 and 4 flips through the preprocessing rules
+// (ldpc.cpp).
 constexpr int kOsdOrder = 2;
 constexpr int kOsdMinSyncMatches = 9;
-// Without deep decoding, the 3-tone last try (pass 10) needs one more Costas
+// Without deep decoding, the 3-tone last try needs one more Costas
 // tone. On 2026-11-19 test sets (fading, fade-free, 60 overlapping signals
 // per file) it gave 2 right and 2 wrong messages at exactly 9, while the
 // 1-tone last try gave 21 right and none wrong at 9. Four events only.
@@ -108,6 +114,52 @@ constexpr float kOsdMaxDiscrepancy = 0.065f;
 // 0.2% (Normal 2,966 against 2,907 messages, 2,867 against 3,159 results;
 // Deep 3,108 against 3,061, 4,425 against 5,068).
 constexpr float kOsdMinRunnerUpGap = 0.0025f;
+// Fewest of the 21 sync tones a candidate must read right to go on. With
+// fewer it is dropped, except at Normal and Slow speeds, where the spread
+// reading decides (see kWeakSyncMinSpread).
+constexpr int kMinSyncMatches = 7;
+// Belief propagation limits, JS8Call's own (JS8Call-improved v3.0.3,
+// JS8_Mode/JS8.cpp). A result is dropped when it disagrees with the reading
+// on kBeliefErrorLimit or more of the 174 bits; on more than
+// kLowSyncMaxErrors when the sync score is under kLowSyncScore; on more than
+// kLaterStepMaxErrors after the first two steps; and on more than
+// kSecondErasureMaxErrors in the second erasure step.
+constexpr int kBeliefErrorLimit = 60;
+constexpr float kLowSyncScore = 2.0f;
+constexpr int kLowSyncMaxErrors = 35;
+constexpr int kLaterStepMaxErrors = 39;
+constexpr int kSecondErasureMaxErrors = 30;
+// The erasure steps set bit readings to zero: the first kErasedBits, then
+// the next kErasedBits as well.
+constexpr int kErasedBits = 24;
+// Rescue step: belief propagation once more on the untouched one-tone
+// reading made kRescueBoldness times bolder, for kRescueIterations rounds
+// with no early stop, for candidates with at least kRescueMinSyncMatches
+// sync tones right, at most kRescueBudget times per period and speed.
+constexpr int kRescueMinSyncMatches = 9;
+constexpr int kRescueIterations = 150;
+constexpr float kRescueBoldness = 1.5f;
+constexpr int kRescueBudget = 32;
+// Rounds of belief propagation with iterative demapping on the spread
+// reading.
+constexpr int kDemapIterations = 60;
+// Readings are scaled to unit spread, then multiplied by this factor. Deep
+// uses 6.0: measured 2026-11-19, it decodes a few more messages on fading
+// and crowded sets, loses none and adds no wrong messages, but a crowded
+// band takes about 1.4 times as long, so Normal keeps 2.83.
+constexpr float kReadingScale = 2.83f;
+constexpr float kReadingScaleDeep = 6.0f;
+// Passes over the candidates per period before the leftover pass; the first
+// kSubtractingPasses of them subtract each frame they decode.
+constexpr int kOrdinaryPasses = 3;
+constexpr int kSubtractingPasses = 2;
+// Candidates within this many Hz of the operator's frequency are decoded
+// first.
+constexpr float kPreferredHz = 10.0f;
+// Two failed candidates within this of each other are one spot for the
+// rounds after the passes, tried once.
+constexpr float kSameSpotHz = 0.5f;
+constexpr float kSameSpotSeconds = 0.01f;
 // The re-subtraction round skips a candidate within this many Hz (and
 // kResubtractSkipSeconds) of a frame already reported this period.
 // Until 2026-12-03 it was also the near-frame rule: a frame from the last try,
@@ -160,8 +212,8 @@ constexpr int kSecondStartMinSteps = kStepsPerSymbol;
 // Leftover pass (2026-11-24): after the ordinary passes, one more candidate
 // search on the audio left after subtraction, taking only candidates that
 // score from kLeftoverSyncShare x kMinSync up to (not including) kMinSync, no
-// subtraction, and no last try (passes 8 to 11): on real-style traffic the
-// last try there made 24 wrong frames for 792 right ones, every other pass 0
+// subtraction, and no last try: on real-style traffic the last try there
+// made 24 wrong frames for 792 right ones, the belief propagation steps 0
 // wrong for 2,561 right. With the second start time, 48 real-style sets:
 // whole messages 138,380 to 140,624 of 268,800 (+1.6%), wrong frames 12 to
 // 13; decode time +13% to +129%.
@@ -179,16 +231,16 @@ constexpr float kRefineFeedback = 0.6f;
 // weighted t / (1 + t) / noise with t measured on the 21 known sync tones (the
 // standard detector for a Rayleigh-faded tone of known spread; WSJT-X's Q65
 // fast-fading decoder uses the same form). Bits are summed over all 8 tones.
-// Pass 7 tries belief propagation with iterative demapping on it for every
-// candidate that failed the 3-tone reading (2026-11-20). Pass 11 is a last
-// try on it, run only when the sync tones show spread (neighbour signal at
+// The block step tries belief propagation with iterative demapping on it for
+// every candidate that failed the 3-tone reading (2026-11-20). The spread
+// last try runs on it only when the sync tones show spread (neighbour signal at
 // least kSpreadMinShare of the centre's) and kSpreadMinSync sync tones are
 // read right by the spread reading. Measured 2026-11-19 and 2026-11-20 on
 // 10 Hz fading: at Normal speed nothing decoded before, about half after at
 // 0 to -4 dB and 28% at -8 dB; at Fast 139 to 353 of 800 messages.
 constexpr float kSpreadMinShare = 0.2f;
 constexpr int kSpreadMinSync = 9;
-// Deep only: pass 11's search is ordered with iterative demapping when a
+// Deep only: the spread last try's search is ordered with iterative demapping when a
 // symbol has at least this many samples (tones 10 Hz apart or closer). On
 // 10 Hz fading (2026-11-20) it added 9 of 587 messages at Normal speed and 2
 // at Fast, for 5.6% and 1.4% more wrong-message chances there; at Turbo
@@ -283,7 +335,7 @@ constexpr int kLocalNoiseReach = 1;
 // only with at least kDeadStartMinSync sync matches, kDeadStartMinLow to
 // kDeadStartMaxLow symbols under weight kDeadStartLow and at least
 // kDeadStartMinAlive of the 58 data symbols at or over it. The retry runs
-// belief propagation (passes 1 to 5) and the one-tone last try (pass 8), no
+// belief propagation on the one-tone readings and the one-tone last try, no
 // callsign hints. Measured on all 1,420 saved live periods: Normal +0.26%,
 // Deep +0.14%, nothing lost, no wrong frame on a made-up heard list or on
 // noise; processor time +2.8% to +3.2% Normal, +1.7% Deep; 48 lab sets
@@ -386,6 +438,9 @@ constexpr std::size_t kListMaxHeartbeats = 150;
 // hint results failed the CRC check (each a 1 in 4,096 chance of a wrong
 // frame).
 constexpr int kHeartbeatSnrCommand = 29;
+// The SNR command. It and HEARTBEAT SNR are the only directed commands that
+// carry a number (payload 66-71).
+constexpr int kSnrCommand = 25;
 
 // Frame read length (2026-11-22). The channel holds ds_fft_out samples, but
 // the decoder read only payload_samples (79 symbols) counted from the start of
@@ -413,6 +468,10 @@ inline constexpr int kReadSamples =
 // hint results scored at most 0.2, the one wrong result 0.246. At 0.12, 148
 // of the 158 right results pass and no wrong one.
 constexpr float kHintMaxDiscrepancy = 0.12f;
+// A hinted bit's reading is set to kHintCertainFactor times the strongest
+// reading plus kHintCertainExtra, so the decoder takes it as known.
+constexpr float kHintCertainFactor = 4.0f;
+constexpr float kHintCertainExtra = 10.0f;
 constexpr std::size_t kHintMaxHeard = 32;
 
 // Hint time check (2026-11-29). A hint result (callsign hints, answered-
