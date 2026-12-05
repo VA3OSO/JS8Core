@@ -72,7 +72,7 @@ Where the js8core-new decoder stands against the best published decoder, and wha
 - **Second decode at the period end (section 34, 2026-12-03), tested, not built:** the engine decodes once at 13.64 s (Normal), 8.6 s (Fast), 26.28 s (Slow); a second decode of the whole period at its end, keeping the first, on recorded band audio (4,366 periods, `26fbc4d`): Normal mode +0.38% for +80.7% processor, Deep +0.47% for +84.3%, 0 lost; every Normal-mode gain is a Fast frame starting 2.2 to 2.9 s late (3 of the 4 from WA8WQU). Second decode at Fast only: +0.38% for +23.0% (Deep +0.37% for +17.3%). Also found: the recorded-audio measurement (`scorecard\chain`) decodes each whole period, not the audio up to the engine's decode point. [S203]
 - **`attempt_decode` split into named steps (section 35, 2026-12-05), built:** the 912-line function (969 on main) is now `fit_candidate`, `read_tones`, `read_bits`, `build_block_llr`, `build_spread`, `decode_list`, `decode_tone_noise`, `decode_passes`, `decode_hints` and `finish`, sharing one `Attempt` struct; branch `split-928b364` `2c6f353` (JS8Call Plus vendors it), main by merge. Every frame the same on 5,602 recorded periods in Normal and Deep, processor the same. [S204]
 - **Code cleanup on main, seven fixes (section 36, 2026-12-05), built:** one branch (`split-928b364` deleted); `operator()` into rounds, one helper per repeated block, a `Try` value instead of 8 switches, functions over 100 lines split, `belief_propagation` and `submit_capture` split, comments without note numbers, `legacy_decoder.cpp` split by job into `src/decoder/legacy/`. Every frame the same after each fix on 5,602 recorded periods in Normal and Deep. [S205]
-- **Second cleanup for a dev audit (section 37, 2026-12-05), built:** 49 local-name lines removed, pass numbers replaced by named `Belief` steps and `LastTry` readings, 22 limits named, an unused engine constant removed. Every frame the same on 5,602 recorded periods in Normal and Deep. JS8Call Plus `vendor\js8core-plus` is now this decoder (`50b2345a`): the app's decoder gives the same lines as the test program on 120 periods (Normal 587, Deep 596). [S206]
+- **Second cleanup for a dev audit (section 37, 2026-12-05), built:** 49 local-name lines removed, pass numbers replaced by named `Belief` steps and `LastTry` readings, 22 limits named, an unused engine constant removed. Every frame the same on 5,602 recorded periods in Normal and Deep. JS8Call Plus `vendor\js8core-plus` is now this decoder (`a24965f8`): the app's decoder gives the same lines as the test program on 120 periods (Normal 587, Deep 596). [S206]
 
 ## 2. Where we stand
 
@@ -4333,7 +4333,7 @@ Also the same: the 9 CI fixture files in Normal, Fast, Turbo and Slow, both mode
 
 Rob: "IMAGINE THE DEVS ARE GOING TO DO AN AUDIT", then "ITS ONE BRANCH", "delete the extra branch, clean up main only". Nothing about decoding changes.
 
-**One branch.** Branch `split-928b364` and its worktree `scorecard\split928` are deleted. Its commit `2c6f353` stays in main's history through merge `1303c1e`, so JS8Call Plus's `vendor\js8core-plus\SOURCE.txt` now names it "in js8core-plus main history" (JS8Call Plus `d9de5182`). Nothing else in JS8Call Plus changed.
+**One branch.** Branch `split-928b364` and its worktree `scorecard\split928` are deleted. Its commit `2c6f353` stays in main's history through merge `1303c1e`, so JS8Call Plus's `vendor\js8core-plus\SOURCE.txt` now names it "in js8core-plus main history" (JS8Call Plus `2cf3c9b3`). Nothing else in JS8Call Plus changed.
 
 **The seven fixes,** one commit each on main, in this order:
 
@@ -4416,7 +4416,7 @@ After A, B and C: no compiler warning in the changed files (`-Wall -Wextra -Wsha
 
 **Label: adds 0.00% for +0.5% processor in Normal and +0.6% in Deep (one run each, main `1303c1e` to batch B, which includes the seven fixes of section 36); the decode steps and limits have names.**
 
-**JS8Call Plus (`E:\new-w3bguru-websites\js8call-plus`, commit `50b2345a`):**
+**JS8Call Plus (`E:\new-w3bguru-websites\js8call-plus`, commit `a24965f8`):**
 - `vendor\js8core-plus` is now js8core-plus `3adaa72`: 6 files replaced (`include\js8core\decoder_state.hpp`, `include\js8core\engine.hpp`, `src\decoder\ldpc.cpp`, `src\decoder\legacy_decoder.cpp`, `src\engine\callsign_hints.hpp`, `src\engine\engine.cpp`) and `src\decoder\legacy\` (9 files) added. Every file under `vendor\js8core-plus` except `SOURCE.txt` is byte-for-byte the js8core-plus file. `SOURCE.txt` and the comment above `add_library(js8core_plus` in `CMakeLists.txt` both name `3adaa72` (the comment said `f28d30c`).
 - This moves the app's decoder from `2c6f353` (`928b364`) to main: the near-frame rule removed (`e32cb68`, section 30) and the dead-start retry, SNR never guessed, 32 heard stations and heartbeat memory of 1 hour (`26fbc4d`, sections 24, 32, 33). `JS8_Mode\JS8.cpp` needed no change.
 - `CMakeLists.txt` no longer builds 7 js8core-plus files the app never calls: `src/placeholder.cpp`, `src/engine/engine.cpp`, `src/dsp/flatten.cpp`, `src/dsp/resampler.cpp`, `src/tx/modulator.cpp`, `src/protocol/submode.cpp`, `src/protocol/constants.cpp`. Found from the symbols `JS8.cpp.obj` needs (`llvm-nm` on `libjs8core_plus.a`). The files stay in `vendor\js8core-plus`.
