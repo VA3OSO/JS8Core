@@ -20,11 +20,7 @@ bool ChannelDecoder<Mode>::fit_candidate(Attempt& a) {
 
   int const start_origin =
       static_cast<int>(std::round((a.offset + Mode::start_seconds) * down_rate));
-  int& origin = a.origin;
-  int& best_time = a.best_time;
-  float& refined_offset = a.refined_offset;
-  float& best_delta = a.best_delta;
-  origin = start_origin;
+  a.origin = start_origin;
   float best_score = 0.0f;
 
   // Sync score for the fit, optionally smoothed across frequency (see
@@ -42,64 +38,64 @@ bool ChannelDecoder<Mode>::fit_candidate(Attempt& a) {
   // Time, then frequency, then time again at the corrected frequency over
   // half the first window (as WSJT-X does in ft8b).
   auto fit = [&](bool smooth) {
-    origin = start_origin;
+    a.origin = start_origin;
     best_score = 0.0f;
-    best_time = 0;
-    for (int candidate = origin - Mode::quarter_symbol;
-         candidate <= origin + Mode::quarter_symbol; ++candidate) {
+    a.best_time = 0;
+    for (int candidate = a.origin - Mode::quarter_symbol;
+         candidate <= a.origin + Mode::quarter_symbol; ++candidate) {
       float const score = fit_score(candidate, 0.0f, smooth);
       if (score > best_score) {
         best_score = score;
-        best_time = candidate;
+        a.best_time = candidate;
       }
     }
 
-    refined_offset = best_time * down_period;
-    origin = static_cast<int>(std::round(refined_offset * down_rate));
+    a.refined_offset = a.best_time * down_period;
+    a.origin = static_cast<int>(std::round(a.refined_offset * down_rate));
     best_score = 0.0f;
-    best_delta = 0.0f;
+    a.best_delta = 0.0f;
 
     for (int step = -kFreqSearchSteps; step <= kFreqSearchSteps; ++step) {
       float const delta = step * 0.5f;
-      float const score = fit_score(origin, delta, smooth);
+      float const score = fit_score(a.origin, delta, smooth);
       if (score > best_score) {
         best_score = score;
-        best_delta = delta;
+        a.best_delta = delta;
       }
     }
 
     float best_retime = 0.0f;
-    int retime = origin;
-    for (int candidate = origin - Mode::quarter_symbol / 2;
-         candidate <= origin + Mode::quarter_symbol / 2; ++candidate) {
-      float const score = fit_score(candidate, best_delta, smooth);
+    int retime = a.origin;
+    for (int candidate = a.origin - Mode::quarter_symbol / 2;
+         candidate <= a.origin + Mode::quarter_symbol / 2; ++candidate) {
+      float const score = fit_score(candidate, a.best_delta, smooth);
       if (score > best_retime) {
         best_retime = score;
         retime = candidate;
       }
     }
-    best_time = retime;
-    refined_offset = best_time * down_period;
-    origin = static_cast<int>(std::round(refined_offset * down_rate));
+    a.best_time = retime;
+    a.refined_offset = a.best_time * down_period;
+    a.origin = static_cast<int>(std::round(a.refined_offset * down_rate));
   };
 
   constexpr bool smooth_speed = Mode::nsps >= kWideMinSymbolSamples;
   bool const smooth_retry = a.how.retry == Retry::smooth_fit;
   fit(smooth_speed && smooth_retry);
   if (smooth_speed && !deep_ && !smooth_retry) {
-    float const centre = alignment_score(origin, best_delta);
-    float const side = 0.5f * (alignment_score(origin, best_delta + tone_hz) +
-                               alignment_score(origin, best_delta - tone_hz));
+    float const centre = alignment_score(a.origin, a.best_delta);
+    float const side = 0.5f * (alignment_score(a.origin, a.best_delta + tone_hz) +
+                               alignment_score(a.origin, a.best_delta - tone_hz));
     double const share = centre > 0.0f ? side / centre : 0.0;
     if (share >= kFitSmoothShare) fit(true);
   }
   // Deep's second attempt: a smoothed fit that lands on the first attempt's
   // time and frequency would repeat that failed attempt exactly, so stop.
-  if (smooth_retry && best_time == a.how.first_time && best_delta == a.how.first_delta) {
+  if (smooth_retry && a.best_time == a.how.first_time && a.best_delta == a.how.first_delta) {
     return false;
   }
 
-  float const phase_step = -best_delta * (kTau / down_rate);
+  float const phase_step = -a.best_delta * (kTau / down_rate);
   std::complex<float> const rotation_step = std::polar(1.0f, phase_step);
   std::complex<float> rotation{1.0f, 0.0f};
   for (int i = 0; i < kReadSamples<Mode>; ++i) {
@@ -107,21 +103,16 @@ bool ChannelDecoder<Mode>::fit_candidate(Attempt& a) {
     channel_[static_cast<std::size_t>(i)] *= rotation;
   }
 
-  a.offset = refined_offset;
-  a.frequency += best_delta;
-  a.sync = alignment_score(origin, 0.0f);
+  a.offset = a.refined_offset;
+  a.frequency += a.best_delta;
+  a.sync = alignment_score(a.origin, 0.0f);
   return true;
 }
 
 template <typename Mode>
 void ChannelDecoder<Mode>::read_tones(Attempt& a) {
-  auto& tone_power = a.tone_power;
-  auto& tone_value = a.tone_value;
-  auto& edge_power = a.edge_power;
-  int const best_time = a.best_time;
-
   for (int symbol = 0; symbol < kChannelSymbols; ++symbol) {
-    int const start = best_time + symbol * Mode::downsample_sps;
+    int const start = a.best_time + symbol * Mode::downsample_sps;
     symbol_fft_.fill(kZero);
     if (start >= 0 && start + Mode::downsample_sps <= kReadSamples<Mode>) {
       std::copy(channel_.begin() + start,
@@ -135,14 +126,14 @@ void ChannelDecoder<Mode>::read_tones(Attempt& a) {
                           symbol_fft_.data(), 1.0f, 1);
 
     for (int row = 0; row < kToneRows; ++row) {
-      tone_power[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)] =
+      a.tone_power[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)] =
           std::abs(symbol_fft_[static_cast<std::size_t>(row)]) / 1000.0f;
-      tone_value[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)] =
+      a.tone_value[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)] =
           symbol_fft_[static_cast<std::size_t>(row)] / 1000.0f;
     }
-    edge_power[0][static_cast<std::size_t>(symbol)] =
+    a.edge_power[0][static_cast<std::size_t>(symbol)] =
         std::norm(symbol_fft_[Mode::downsample_sps - 1] / 1000.0f);
-    edge_power[1][static_cast<std::size_t>(symbol)] =
+    a.edge_power[1][static_cast<std::size_t>(symbol)] =
         std::norm(symbol_fft_[kToneRows] / 1000.0f);
   }
 
@@ -153,8 +144,8 @@ void ChannelDecoder<Mode>::read_tones(Attempt& a) {
       std::size_t const position = base + column;
       int best_row = 0;
       for (int row = 1; row < kToneRows; ++row) {
-        if (tone_power[static_cast<std::size_t>(row)][position] >
-            tone_power[static_cast<std::size_t>(best_row)][position]) {
+        if (a.tone_power[static_cast<std::size_t>(row)][position] >
+            a.tone_power[static_cast<std::size_t>(best_row)][position]) {
           best_row = row;
         }
       }
@@ -167,31 +158,26 @@ void ChannelDecoder<Mode>::read_tones(Attempt& a) {
 
 template <typename Mode>
 void ChannelDecoder<Mode>::read_bits(Attempt& a) {
-  auto const& tone_power = a.tone_power;
-  auto& data_power = a.data_power;
-  auto& amplitude_llr = a.amplitude_llr;
-  auto& logarithmic_llr = a.logarithmic_llr;
-
   for (int row = 0; row < kToneRows; ++row) {
-    std::copy(tone_power[static_cast<std::size_t>(row)].begin() + 7,
-              tone_power[static_cast<std::size_t>(row)].begin() + 36,
-              data_power[static_cast<std::size_t>(row)].begin());
-    std::copy(tone_power[static_cast<std::size_t>(row)].begin() + 43,
-              tone_power[static_cast<std::size_t>(row)].begin() + 72,
-              data_power[static_cast<std::size_t>(row)].begin() + 29);
+    std::copy(a.tone_power[static_cast<std::size_t>(row)].begin() + 7,
+              a.tone_power[static_cast<std::size_t>(row)].begin() + 36,
+              a.data_power[static_cast<std::size_t>(row)].begin());
+    std::copy(a.tone_power[static_cast<std::size_t>(row)].begin() + 43,
+              a.tone_power[static_cast<std::size_t>(row)].begin() + 72,
+              a.data_power[static_cast<std::size_t>(row)].begin() + 29);
   }
 
   for (int symbol = 0; symbol < kDataSymbols; ++symbol) {
     std::array<float, kToneRows> power{};
     for (int row = 0; row < kToneRows; ++row) {
       power[static_cast<std::size_t>(row)] =
-          data_power[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)];
+          a.data_power[static_cast<std::size_t>(row)][static_cast<std::size_t>(symbol)];
     }
 
     std::size_t const first = static_cast<std::size_t>(3 * symbol);
-    max_bit_metrics(power, amplitude_llr, first);
+    max_bit_metrics(power, a.amplitude_llr, first);
     for (float& value : power) value = std::log(value + 1e-32f);
-    max_bit_metrics(power, logarithmic_llr, first);
+    max_bit_metrics(power, a.logarithmic_llr, first);
   }
 
   weigh_dead_start(a);
@@ -204,11 +190,11 @@ void ChannelDecoder<Mode>::read_bits(Attempt& a) {
 
   if (a.how.retry == Retry::local_noise) divide_by_local_noise(a);
 
-  normalize(amplitude_llr, a.scale);
-  normalize(logarithmic_llr, a.scale);
+  normalize(a.amplitude_llr, a.scale);
+  normalize(a.logarithmic_llr, a.scale);
   // Later erasure passes modify amplitude_llr. Preserve the full evidence
   // for one optional stronger BP run after the standard decode sequence.
-  a.pristine_amplitude_llr = amplitude_llr;
+  a.pristine_amplitude_llr = a.amplitude_llr;
 }
 
 // Dead-start weights (see kDeadStartNoiseFactor): every attempt counts its
@@ -216,15 +202,12 @@ void ChannelDecoder<Mode>::read_bits(Attempt& a) {
 // dead-start retry also multiplies the one-tone readings by the weights.
 template <typename Mode>
 void ChannelDecoder<Mode>::weigh_dead_start(Attempt& a) const {
-  auto const& tone_power = a.tone_power;
-  auto& amplitude_llr = a.amplitude_llr;
-  auto& logarithmic_llr = a.logarithmic_llr;
   std::array<float, kChannelSymbols> excess{};
   for (std::size_t pos = 0; pos < kChannelSymbols; ++pos) {
     float peak = 0.0f;
     float sum = 0.0f;
     for (int row = 0; row < kToneRows; ++row) {
-      float const amplitude = tone_power[static_cast<std::size_t>(row)][pos];
+      float const amplitude = a.tone_power[static_cast<std::size_t>(row)][pos];
       float const power = amplitude * amplitude;
       sum += power;
       peak = std::max(peak, power);
@@ -269,8 +252,8 @@ void ChannelDecoder<Mode>::weigh_dead_start(Attempt& a) const {
     for (int data = 0; data < kDataSymbols; ++data) {
       float const w = data_weight(data);
       for (int bit = 0; bit < 3; ++bit) {
-        amplitude_llr[static_cast<std::size_t>(3 * data + bit)] *= w;
-        logarithmic_llr[static_cast<std::size_t>(3 * data + bit)] *= w;
+        a.amplitude_llr[static_cast<std::size_t>(3 * data + bit)] *= w;
+        a.logarithmic_llr[static_cast<std::size_t>(3 * data + bit)] *= w;
       }
     }
   }
@@ -280,24 +263,21 @@ void ChannelDecoder<Mode>::weigh_dead_start(Attempt& a) const {
 // divided by the noise around it.
 template <typename Mode>
 void ChannelDecoder<Mode>::divide_by_local_noise(Attempt& a) const {
-  auto const& data_power = a.data_power;
-  auto& amplitude_llr = a.amplitude_llr;
-  auto& logarithmic_llr = a.logarithmic_llr;
   // Per symbol: the median of the 7 tones other than the strongest.
   std::array<float, kDataSymbols> symbol_noise{};
   for (int symbol = 0; symbol < kDataSymbols; ++symbol) {
     auto const at = static_cast<std::size_t>(symbol);
     int strongest = 0;
     for (int row = 1; row < kToneRows; ++row) {
-      if (data_power[static_cast<std::size_t>(row)][at] >
-          data_power[static_cast<std::size_t>(strongest)][at]) {
+      if (a.data_power[static_cast<std::size_t>(row)][at] >
+          a.data_power[static_cast<std::size_t>(strongest)][at]) {
         strongest = row;
       }
     }
     std::array<float, kToneRows - 1> others{};
     std::size_t count = 0;
     for (int row = 0; row < kToneRows; ++row) {
-      if (row != strongest) others[count++] = data_power[static_cast<std::size_t>(row)][at];
+      if (row != strongest) others[count++] = a.data_power[static_cast<std::size_t>(row)][at];
     }
     std::nth_element(others.begin(), others.begin() + 3, others.end());
     symbol_noise[at] = others[3];
@@ -317,8 +297,8 @@ void ChannelDecoder<Mode>::divide_by_local_noise(Attempt& a) const {
     if (!(local > 0.0f) || !std::isfinite(local)) continue;
     for (int bit = 0; bit < 3; ++bit) {
       auto const at = static_cast<std::size_t>(3 * symbol + bit);
-      amplitude_llr[at] /= local;
-      logarithmic_llr[at] /= local;
+      a.amplitude_llr[at] /= local;
+      a.logarithmic_llr[at] /= local;
     }
   }
 }
@@ -335,7 +315,6 @@ void ChannelDecoder<Mode>::divide_by_local_noise(Attempt& a) const {
 template <typename Mode>
 void ChannelDecoder<Mode>::build_block_llr(Attempt& a, int block_symbols,
                                            std::array<float, 3 * kDataSymbols>& out) const {
-  auto const& tone_value = a.tone_value;
   for (int block = 0; block < 2; ++block) {
     int const first_symbol = block == 0 ? 7 : 43;
     int const first_data = block * 29;
@@ -350,7 +329,7 @@ void ChannelDecoder<Mode>::build_block_llr(Attempt& a, int block_symbols,
         std::complex<float> sum{0.0f, 0.0f};
         for (int k = 0; k < n; ++k) {
           int const tone = (sequence >> (3 * (n - 1 - k))) & 7;
-          sum += tone_value[static_cast<std::size_t>(tone)]
+          sum += a.tone_value[static_cast<std::size_t>(tone)]
                            [static_cast<std::size_t>(first_symbol + group + k)];
         }
         float const metric = std::abs(sum);
@@ -373,18 +352,12 @@ template <typename Mode>
 void ChannelDecoder<Mode>::build_spread(Attempt& a) {
   if (a.spread_built) return;
   a.spread_built = true;
-  auto const& tone_value = a.tone_value;
-  auto const& edge_power = a.edge_power;
-  auto& spread_llr = a.spread_llr;
-  auto& spread_scores = a.spread_scores;
-  auto& spread_share = a.spread_share;
-  auto& spread_sync = a.spread_sync;
 
   auto energy = [&](int symbol, int tone) -> float {
     auto const s = static_cast<std::size_t>(symbol);
-    if (tone < 0) return edge_power[0][s];
-    if (tone >= kToneRows) return edge_power[1][s];
-    return std::norm(tone_value[static_cast<std::size_t>(tone)][s]);
+    if (tone < 0) return a.edge_power[0][s];
+    if (tone >= kToneRows) return a.edge_power[1][s];
+    return std::norm(a.tone_value[static_cast<std::size_t>(tone)][s]);
   };
   double centre = 0.0, side = 0.0, rest = 0.0;
   int rest_count = 0;
@@ -406,7 +379,7 @@ void ChannelDecoder<Mode>::build_spread(Attempt& a) {
   if (noise <= 0.0) return;
   double const t0 = std::max(0.0, centre / 21.0 - noise) / noise;
   double const t1 = std::max(0.0, side / 21.0 - noise) / noise;
-  spread_share = t0 > 0.0 ? static_cast<float>(t1 / t0) : 0.0f;
+  a.spread_share = t0 > 0.0 ? static_cast<float>(t1 / t0) : 0.0f;
   double const bold = deep_ ? kSpreadBoldnessDeep : kSpreadBoldness;
   double const w0 = bold * t0 / (1.0 + t0) / noise;
   double const w1 = bold * t1 / (1.0 + t1) / noise;
@@ -438,17 +411,17 @@ void ChannelDecoder<Mode>::build_spread(Attempt& a) {
     for (int column = 0; column < 7; ++column) {
       scores(static_cast<int>(block) * 36 + column, score);
       auto const best = std::max_element(score.begin(), score.end()) - score.begin();
-      if (best == kCostas[block][static_cast<std::size_t>(column)]) ++spread_sync;
+      if (best == kCostas[block][static_cast<std::size_t>(column)]) ++a.spread_sync;
     }
   }
   for (int data = 0; data < kDataSymbols; ++data) {
     scores(data < 29 ? 7 + data : 43 + (data - 29), score);
     double const top = *std::max_element(score.begin(), score.end());
     for (int tone = 0; tone < kToneRows; ++tone) {
-      spread_scores[static_cast<std::size_t>(kToneRows * data + tone)] =
+      a.spread_scores[static_cast<std::size_t>(kToneRows * data + tone)] =
           static_cast<float>(score[static_cast<std::size_t>(tone)] - top);
     }
-    soft_bit_metrics(score, top, spread_llr, data);
+    soft_bit_metrics(score, top, a.spread_llr, data);
   }
   a.spread_ready = true;
 }

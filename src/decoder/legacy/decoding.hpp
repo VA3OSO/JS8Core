@@ -74,31 +74,26 @@ void ChannelDecoder<Mode>::emit_candidate(Attempt const& a) const {
 
 template <typename Mode>
 std::optional<Frame> ChannelDecoder<Mode>::finish(Attempt& a) {
-  auto const& payload = a.payload;
-  auto const& tone_power = a.tone_power;
-  float const frequency = a.frequency;
-  float& snr = a.snr;
-
   if (a.sync_stats) {
     events::SyncState event;
     event.kind = events::SyncState::Kind::Decoded;
     event.mode = Mode::event_mode;
-    event.frequency = frequency;
+    event.frequency = a.frequency;
     event.dt = a.refined_offset;
     event.sync.decoded = a.sync;
     a.emit(event);
   }
 
-  std::string const text = decoder::decode_message(payload);
-  int const type = frame_type(payload);
+  std::string const text = decoder::decode_message(a.payload);
+  int const type = frame_type(a.payload);
 
   std::array<int, kChannelSymbols> tones{};
   legacy_encode(type, kCostas, text.data(), tones.data());
 
   if (a.how.subtract) {
-    auto const reference = make_reference(tones, frequency);
+    auto const reference = make_reference(tones, a.frequency);
     float const sub_offset = refine_start(reference, a.refined_offset);
-    Subtracted done{frequency, sub_offset, tones, 0, {}};
+    Subtracted done{a.frequency, sub_offset, tones, 0, {}};
     subtract_reference(reference, sub_offset, subtract_filter_,
                        &done.amount);
     int const start = static_cast<int>(sub_offset * 12000.0f);
@@ -109,17 +104,17 @@ std::optional<Frame> ChannelDecoder<Mode>::finish(Attempt& a) {
   float signal_power = 0.0f;
   for (std::size_t i = 0; i < tones.size(); ++i) {
     float const value =
-        tone_power[static_cast<std::size_t>(tones[i])][i];
+        a.tone_power[static_cast<std::size_t>(tones[i])][i];
     signal_power += value * value;
   }
 
-  snr = std::max(10.0f * std::log10(std::max(signal_power / a.linear_base - 1.0f,
+  a.snr = std::max(10.0f * std::log10(std::max(signal_power / a.linear_base - 1.0f,
                                              1.259e-10f)) - 32.0f,
                  -60.0f);
   if (a.how.subtract) {
     // Only a frame strong enough for the re-subtraction keeps its amounts.
-    subtracted_.back().snr = snr;
-    if (snr < kResubtractMinSnr) subtracted_.back().amount = {};
+    subtracted_.back().snr = a.snr;
+    if (a.snr < kResubtractMinSnr) subtracted_.back().amount = {};
   }
 
   return Frame{type, text};
@@ -135,10 +130,6 @@ std::optional<Frame> ChannelDecoder<Mode>::finish(Attempt& a) {
 // propagation (passes 1-7) brought no noise result to the CRC check.
 template <typename Mode>
 std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
-  auto const& payload = a.payload;
-  auto const& codeword = a.codeword;
-  int& hard_errors = a.hard_errors;
-
   bool const dead_start = a.how.retry == Retry::dead_start;
   for (int pass = 1; pass <= 11; ++pass) {
     if (pass == 9 && !deep_) continue;
@@ -153,25 +144,25 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
     if (!(pass >= 8 ? last_try(a, pass) : belief_pass(a, pass))) continue;
     a.snr = -99.0f;
 
-    if (std::all_of(codeword.begin(), codeword.end(),
+    if (std::all_of(a.codeword.begin(), a.codeword.end(),
                     [](std::int8_t bit) { return bit == 0; })) {
       continue;
     }
 
     // Ordered statistics results were judged by their own limits above.
-    bool const acceptable = pass >= 8 ? hard_errors >= 0 :
-        hard_errors >= 0 && hard_errors < 60 &&
-        !(a.sync < 2.0f && hard_errors > 35) &&
-        !(pass > 2 && hard_errors > 39) &&
-        !(pass == 4 && hard_errors > 30);
+    bool const acceptable = pass >= 8 ? a.hard_errors >= 0 :
+        a.hard_errors >= 0 && a.hard_errors < 60 &&
+        !(a.sync < 2.0f && a.hard_errors > 35) &&
+        !(pass > 2 && a.hard_errors > 39) &&
+        !(pass == 4 && a.hard_errors > 30);
 
     if (!acceptable) {
-      hard_errors = -1;
+      a.hard_errors = -1;
       continue;
     }
 
-    if (!decoder::crc_ok(payload)) continue;
-    if (!frame_readable(payload)) continue;
+    if (!decoder::crc_ok(a.payload)) continue;
+    if (!frame_readable(a.payload)) continue;
 
     return finish(a);
   }
@@ -186,20 +177,16 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
 // run.
 template <typename Mode>
 bool ChannelDecoder<Mode>::belief_pass(Attempt& a, int pass) {
-  auto& payload = a.payload;
-  auto& codeword = a.codeword;
-  int& hard_errors = a.hard_errors;
-
   if (pass == 7) {
     build_block_llr(a, 3, a.block_llr);
-    hard_errors = decoder::belief_propagation(a.block_llr, payload, codeword);
-    if (hard_errors < 0) {
+    a.hard_errors = decoder::belief_propagation(a.block_llr, a.payload, a.codeword);
+    if (a.hard_errors < 0) {
       // Iterative demapping on the spread reading, for every candidate:
       // with no spread its neighbour weight is near zero and it reads each
       // tone on its own.
       build_spread(a);
       if (a.spread_ready) {
-        hard_errors = decoder::belief_propagation(a.spread_llr, payload, codeword, 60, true,
+        a.hard_errors = decoder::belief_propagation(a.spread_llr, a.payload, a.codeword, 60, true,
                                                   &a.spread_scores);
       }
     }
@@ -213,13 +200,13 @@ bool ChannelDecoder<Mode>::belief_pass(Attempt& a, int pass) {
     --a.rescue_budget;
     std::array<float, 3 * kDataSymbols> rescue_llr = a.pristine_amplitude_llr;
     for (auto& value : rescue_llr) value *= 1.5f;
-    hard_errors = decoder::belief_propagation(rescue_llr, payload, codeword, 150, false);
+    a.hard_errors = decoder::belief_propagation(rescue_llr, a.payload, a.codeword, 150, false);
     return true;
   }
   if (pass == 3) std::fill(a.amplitude_llr.begin(), a.amplitude_llr.begin() + 24, 0.0f);
   if (pass == 4) std::fill(a.amplitude_llr.begin() + 24, a.amplitude_llr.begin() + 48, 0.0f);
-  hard_errors = decoder::belief_propagation(pass == 2 ? a.logarithmic_llr : a.amplitude_llr,
-                                            payload, codeword);
+  a.hard_errors = decoder::belief_propagation(pass == 2 ? a.logarithmic_llr : a.amplitude_llr,
+                                            a.payload, a.codeword);
   return true;
 }
 
@@ -232,9 +219,8 @@ bool ChannelDecoder<Mode>::belief_pass(Attempt& a, int pass) {
 // count. False when the pass does not run or its result fails these limits.
 template <typename Mode>
 bool ChannelDecoder<Mode>::last_try(Attempt& a, int pass) {
-  int const sync_matches = a.sync_matches;
-  if (pass <= 10 && sync_matches < kOsdMinSyncMatches) return false;
-  if (pass == 10 && !deep_ && sync_matches < kBlockOsdMinSyncMatches) return false;
+  if (pass <= 10 && a.sync_matches < kOsdMinSyncMatches) return false;
+  if (pass == 10 && !deep_ && a.sync_matches < kBlockOsdMinSyncMatches) return false;
   if (pass == 11) {
     build_spread(a);
     if (a.spread_share < kSpreadMinShare || a.spread_sync < kSpreadMinSync) return false;
@@ -269,23 +255,19 @@ bool ChannelDecoder<Mode>::last_try(Attempt& a, int pass) {
 // propagation only.
 template <typename Mode>
 std::optional<Frame> ChannelDecoder<Mode>::decode_tone_noise(Attempt& a) {
-  auto& payload = a.payload;
-  auto& codeword = a.codeword;
-  int& hard_errors = a.hard_errors;
-
   std::array<float, 3 * kDataSymbols> tone_llr{};
   if (!tone_noise_reading(a, tone_llr)) return std::nullopt;
 
   a.tone_noise_tried = true;
-  hard_errors = decoder::belief_propagation(tone_llr, payload, codeword);
+  a.hard_errors = decoder::belief_propagation(tone_llr, a.payload, a.codeword);
   a.snr = -99.0f;
-  bool const acceptable = hard_errors >= 0 && hard_errors < 60 &&
-                          !(a.sync < 2.0f && hard_errors > 35) &&
-                          !std::all_of(codeword.begin(), codeword.end(),
+  bool const acceptable = a.hard_errors >= 0 && a.hard_errors < 60 &&
+                          !(a.sync < 2.0f && a.hard_errors > 35) &&
+                          !std::all_of(a.codeword.begin(), a.codeword.end(),
                                        [](std::int8_t bit) { return bit == 0; }) &&
-                          decoder::crc_ok(payload) && frame_readable(payload);
+                          decoder::crc_ok(a.payload) && frame_readable(a.payload);
   if (!acceptable) {
-    hard_errors = -1;
+    a.hard_errors = -1;
     return std::nullopt;
   }
   return finish(a);
@@ -294,18 +276,12 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_tone_noise(Attempt& a) {
 // List round (see kListMaxShare): score against every listed frame.
 template <typename Mode>
 std::optional<Frame> ChannelDecoder<Mode>::decode_list(Attempt& a) {
-  auto const& pristine_amplitude_llr = a.pristine_amplitude_llr;
-  auto& block_llr = a.block_llr;
-  auto& payload = a.payload;
-  auto& codeword = a.codeword;
-  int& hard_errors = a.hard_errors;
-
   if (a.sync_matches < kListMinSync || list_frames_.empty()) return std::nullopt;
-  build_block_llr(a, 3, block_llr);
+  build_block_llr(a, 3, a.block_llr);
   float evidence_one = 0.0f;
   float evidence_three = 0.0f;
-  for (float value : pristine_amplitude_llr) evidence_one += std::abs(value);
-  for (float value : block_llr) evidence_three += std::abs(value);
+  for (float value : a.pristine_amplitude_llr) evidence_one += std::abs(value);
+  for (float value : a.block_llr) evidence_three += std::abs(value);
   if (!(evidence_one > 0.0f) || !(evidence_three > 0.0f)) return std::nullopt;
   float best = 3.0f;
   float runner_up = 3.0f;
@@ -315,8 +291,8 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_list(Attempt& a) {
     float dot_one = 0.0f;
     float dot_three = 0.0f;
     for (std::size_t i = 0; i < static_cast<std::size_t>(kCodeLength); ++i) {
-      dot_one += pristine_amplitude_llr[i] * sign[i];
-      dot_three += block_llr[i] * sign[i];
+      dot_one += a.pristine_amplitude_llr[i] * sign[i];
+      dot_three += a.block_llr[i] * sign[i];
     }
     float const share = std::min(0.5f * (evidence_one - dot_one) / evidence_one,
                                  0.5f * (evidence_three - dot_three) / evidence_three);
@@ -330,16 +306,16 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_list(Attempt& a) {
   }
   if (best > kListMaxShare || runner_up < kListMinRunnerUp * best) return std::nullopt;
   auto const& sign = list_frames_[which];
-  hard_errors = 0;
+  a.hard_errors = 0;
   for (std::size_t i = 0; i < static_cast<std::size_t>(kCodeLength); ++i) {
-    codeword[i] = sign[i] > 0.0f ? 1 : 0;
-    if ((pristine_amplitude_llr[i] > 0.0f) != (codeword[i] != 0)) ++hard_errors;
+    a.codeword[i] = sign[i] > 0.0f ? 1 : 0;
+    if ((a.pristine_amplitude_llr[i] > 0.0f) != (a.codeword[i] != 0)) ++a.hard_errors;
   }
-  for (std::size_t i = 0; i < kPayloadBits; ++i) payload[i] = codeword[kPayloadBits + i];
+  for (std::size_t i = 0; i < kPayloadBits; ++i) a.payload[i] = a.codeword[kPayloadBits + i];
   a.snr = -99.0f;
-  if (!decoder::crc_ok(payload) || !frame_readable(payload) ||
-      !sender_time_ok(payload, a.offset)) {
-    hard_errors = -1;
+  if (!decoder::crc_ok(a.payload) || !frame_readable(a.payload) ||
+      !sender_time_ok(a.payload, a.offset)) {
+    a.hard_errors = -1;
     return std::nullopt;
   }
   return finish(a);
@@ -356,12 +332,6 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_list(Attempt& a) {
 // hints instead; see kHeartbeatSnrCommand for what runs in each mode.
 template <typename Mode>
 std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
-  auto const& pristine_amplitude_llr = a.pristine_amplitude_llr;
-  auto& block_llr = a.block_llr;
-  auto& payload = a.payload;
-  auto& codeword = a.codeword;
-  int& hard_errors = a.hard_errors;
-
   // No callsign hints in the dead-start retry: on its weighted reading too
   // little is left to check a hint's guess. Tested with hints on 1,420 saved
   // live periods: 2 of the 25 frames gained named a callsign heard in no
@@ -373,12 +343,12 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
                                                             : hints_;
   if (active_hints.empty() || a.sync_matches < kOsdMinSyncMatches) return std::nullopt;
   // The passes above built the 3-tone reading; the hint rounds skipped them.
-  if (hint_round(round)) build_block_llr(a, 3, block_llr);
+  if (hint_round(round)) build_block_llr(a, 3, a.block_llr);
 
   using Evidence = std::array<float, 3 * kDataSymbols>;
   for (Evidence const* evidence_llr :
-       {static_cast<Evidence const*>(&pristine_amplitude_llr),
-        static_cast<Evidence const*>(&block_llr)}) {
+       {static_cast<Evidence const*>(&a.pristine_amplitude_llr),
+        static_cast<Evidence const*>(&a.block_llr)}) {
     float evidence = 0.0f;
     float strongest = 0.0f;
     for (float value : *evidence_llr) {
@@ -400,19 +370,19 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
       // command (payload 59-63) is SNR (25) or HEARTBEAT SNR (29).
       auto keeps_hint = [&] {
         for (std::size_t bit = 0; bit < kPayloadBits; ++bit) {
-          if (hint[bit] >= 0 && payload[bit] != hint[bit]) return false;
+          if (hint[bit] >= 0 && a.payload[bit] != hint[bit]) return false;
         }
-        if (!is_directed(payload)) return true;
-        auto const command = field(payload, 59, 5);
-        return field(payload, 66, 6) == 0 || command == 25 || command == 29;
+        if (!is_directed(a.payload)) return true;
+        auto const command = field(a.payload, 59, 5);
+        return field(a.payload, 66, 6) == 0 || command == 25 || command == 29;
       };
       auto within_limit = [&] {
         float discrepancy = 0.0f;
-        hard_errors = 0;
+        a.hard_errors = 0;
         for (std::size_t i = 0; i < kCodeLength; ++i) {
-          if (((*evidence_llr)[i] > 0.0f) != (codeword[i] != 0)) {
+          if (((*evidence_llr)[i] > 0.0f) != (a.codeword[i] != 0)) {
             discrepancy += std::abs((*evidence_llr)[i]);
-            ++hard_errors;
+            ++a.hard_errors;
           }
         }
         return discrepancy <= kHintMaxDiscrepancy * evidence;
@@ -423,18 +393,18 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
       // decoding missed.
       // Hint round, Normal mode: belief propagation on both readings and no
       // ordered statistics decoding. Hint round, Deep: as the callsign hints.
-      bool const block = evidence_llr == &block_llr;
+      bool const block = evidence_llr == &a.block_llr;
       bool const safe_round = hint_round(round) && !deep_;
       for (int method = (block && !safe_round) ? 1 : 0; method < 2; ++method) {
         if (safe_round && method == 1) continue;
         float unused = 0.0f;
         int const result = method == 0
-            ? decoder::belief_propagation(hinted_llr, payload, codeword)
-            : decoder::ordered_statistics_decode(hinted_llr, payload, codeword,
+            ? decoder::belief_propagation(hinted_llr, a.payload, a.codeword)
+            : decoder::ordered_statistics_decode(hinted_llr, a.payload, a.codeword,
                                                  kOsdOrder, &unused);
-        if (result < 0 || !keeps_hint() || !decoder::crc_ok(payload) ||
-            !frame_readable(payload) || !within_limit() ||
-            !sender_time_ok(payload, a.offset)) {
+        if (result < 0 || !keeps_hint() || !decoder::crc_ok(a.payload) ||
+            !frame_readable(a.payload) || !within_limit() ||
+            !sender_time_ok(a.payload, a.offset)) {
           continue;
         }
         return finish(a);
@@ -442,7 +412,7 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_hints(Attempt& a) {
     }
   }
 
-  hard_errors = -1;
+  a.hard_errors = -1;
   return std::nullopt;
 }
 
