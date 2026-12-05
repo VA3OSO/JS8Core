@@ -30,7 +30,7 @@ class CallsignHints {
   static constexpr std::size_t kMaxHeard = 32;
   // Heartbeat matching: heartbeat frames heard in the last
   // kHeartbeatHours, at most kMaxHeartbeats, newest first
-  // (DecodeState::hint_heard_heartbeats). 1 hour since 2026-12-03 (Rob): a
+  // (DecodeState::hint_heard_heartbeats). 1 hour since 2026-12-03: a
   // remembered heartbeat carries its grid, and an old one could show a grid
   // the station no longer sends. Tested with 24 hours: a median of 103
   // frames, at most 139.

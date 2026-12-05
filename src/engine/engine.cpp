@@ -44,7 +44,6 @@ using protocol::SubmodeId;
 
 constexpr int kCaptureRate = kJs8RxSampleRate;
 constexpr int kRingFrames = kJs8NtMax * kCaptureRate;
-constexpr auto kSpectrumInterval = std::chrono::milliseconds(100);
 constexpr std::size_t kSpectrumBins = static_cast<std::size_t>(kJs8NsMax);
 constexpr std::size_t kSpectrumMaxInput = 4096;
 constexpr std::size_t kSpectrumMinInput = 64;
