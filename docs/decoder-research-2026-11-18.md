@@ -66,9 +66,13 @@ Where the js8core-new decoder stands against the best published decoder, and wha
 - **Five leads counted (section 27, 2026-12-02), one test copy, nothing built:** (1) the engine decodes Normal once at 13.64 s, JS8Call-improved v3.0.3 every 1 to 1.5 s to the period end; decoding at the period end instead adds +0.14% for 0% processor, results 1.36 s later; a second decode adds +0.41% for about a full decode more. (2) A frames-heard-before list: 69 of 352 Normal frames missed live in 214 hours were heard in the 24 hours before, 34 of them not heartbeat replies. (3) 44 of the 352 sat where js8core-plus decoded the same station the period before or after. (4) Skipping the callsign-hint tries in the local-noise retry: Normal -0.12% for -3.3% processor live, -31% on a crowded band with 16 heard stations, Deep -44% crowded; Deep with hints on takes a whole core on a crowded band. (5) Since `f28d30c`, Fast +21.1% and Turbo +60.2% live against the original JS8Core; the earlier gap was the share of weak frames. [S191] to [S195] Lead 4 not built (Rob).
 - **Heartbeats heard before, matched as whole frames (section 28, 2026-12-02):** heartbeat frames js8core-plus decoded in the 24 hours before a period added to the whole-message list: Normal +0.20% for +1.1% processor, Deep +0.16% for +0.2%, 0 lost; 1-hour list +0.14%; 0 frames on a made-up list and on 1,600 noise files. Built 2026-12-02 in the decoder, engine and JS8Call Plus (`928b364`): the engine keeps heard heartbeat frames for 24 hours, at most 150; same frames as the test copy on all 1,420 periods. [S196] [S197]
 - **Heartbeat frames missed live, sorted (section 30, 2026-12-03), near-frame rule removed:** heartbeat replies are 53.6% of Normal frames live, heartbeats 8.4%; of 14 heartbeat frames another decoder got and `f28d30c` missed live, `928b364` gets 5 as live (2 live-side, 3 by heartbeat matching), 6 with the whole period, 10 in Deep; 4 never. One is refused by the near-frame rule: replies to the same heartbeat on the same frequency. Rule REMOVED 2026-12-03, committed `e32cb68`: recorded band audio Normal +0.12%, Deep +0.12%, 0 lost (processor +0.6% and +0.2% in one side-by-side run, not checked against run-to-run variation). [S199]
-- **Heartbeat-list senders in the list round (section 31, 2026-12-03), tested, not built:** the list round also tries heartbeat replies from stations in the 24-hour heartbeat list. Recorded band audio, 4,366 periods: Normal +0.66% for +2.4% processor, Deep +0.46% for +0.9%, 0 lost; all 7 gained frames sit at their sender's own frequency and time. [S200]
+- **Heartbeat-list senders (section 31, 2026-12-03), not built: no gain.** Senders taken from the heartbeat list, added to the reply hint round (the SNR read from the audio), on the current code (32 heard stations, 1-hour heartbeat memory): recorded band audio, 4,366 periods, Normal 0 frames gained, Deep 0, 0 lost, processor +1.1% and +0.5% (one run). A first test added them to the old list round, which took the SNR from a list of 62 (Normal +0.66%, Deep +0.46%); that guesses the SNR, against Rob's rule, and does not count. [S200]
 - **The SNR is never guessed; 32 heard stations (section 32, 2026-12-03), built in `src`, not committed:** heartbeat replies leave the list round; a reply hint round fixes both callsigns and HEARTBEAT SNR and decodes the SNR from the audio, CRC checked. Recorded band audio, 4,377 periods: Normal +0.09% for +0.6% processor, Deep 0.00% for −0.2% (1 real frame lost, 1 gained); no fake signal report found in the frames that changed. Heard stations 16 → 32: Normal +0.66% for +4.5%, Deep +0.37% for +5.3%, 0 lost. [S201]
 - **Heartbeat memory 1 hour (section 33, 2026-12-03), built in `src`, not committed:** a remembered heartbeat carries its grid; the live log has one station that changed grid, 6.5 hours apart. On the 5.2-hour recording, 1 hour against 24 hours: Normal 0.00%, Deep 0.00%, processor no change. [S202]
+- **Second decode at the period end (section 34, 2026-12-03), tested, not built:** the engine decodes once at 13.64 s (Normal), 8.6 s (Fast), 26.28 s (Slow); a second decode of the whole period at its end, keeping the first, on recorded band audio (4,366 periods, `26fbc4d`): Normal mode +0.38% for +80.7% processor, Deep +0.47% for +84.3%, 0 lost; every Normal-mode gain is a Fast frame starting 2.2 to 2.9 s late (3 of the 4 from WA8WQU). Second decode at Fast only: +0.38% for +23.0% (Deep +0.37% for +17.3%). Also found: the recorded-audio measurement (`scorecard\chain`) decodes each whole period, not the audio up to the engine's decode point. [S203]
+- **`attempt_decode` split into named steps (section 35, 2026-12-05), built:** the 912-line function (969 on main) is now `fit_candidate`, `read_tones`, `read_bits`, `build_block_llr`, `build_spread`, `decode_list`, `decode_tone_noise`, `decode_passes`, `decode_hints` and `finish`, sharing one `Attempt` struct; branch `split-928b364` `2c6f353` (JS8Call Plus vendors it), main by merge. Every frame the same on 5,602 recorded periods in Normal and Deep, processor the same. [S204]
+- **Code cleanup on main, seven fixes (section 36, 2026-12-05), built:** one branch (`split-928b364` deleted); `operator()` into rounds, one helper per repeated block, a `Try` value instead of 8 switches, functions over 100 lines split, `belief_propagation` and `submit_capture` split, comments without note numbers, `legacy_decoder.cpp` split by job into `src/decoder/legacy/`. Every frame the same after each fix on 5,602 recorded periods in Normal and Deep. [S205]
+- **Second cleanup for a dev audit (section 37, 2026-12-05), built:** 49 local-name lines removed, pass numbers replaced by named `Belief` steps and `LastTry` readings, 22 limits named, an unused engine constant removed. Every frame the same on 5,602 recorded periods in Normal and Deep. JS8Call Plus `vendor\js8core-plus` is now this decoder (`50b2345a`): the app's decoder gives the same lines as the test program on 120 periods (Normal 587, Deep 596). [S206]
 
 ## 2. Where we stand
 
@@ -4159,9 +4163,11 @@ The gained frame both times: `WD4U: KD3CAQ HEARTBEAT SNR -05` (895.9 Hz, -13 dB,
 
 The period list `/tmp/cp/periods_clean.jsonl` in `js8chain` was rewritten at 13:56 on 3 December (container clock; not by this work). With it, the same runs count 4,366 periods: Normal 1,066 → 1,067, Deep 1,079 → 1,080, the same gained frame, 0 lost.
 
-## 31. Heartbeat-list senders in the list round: tested on recorded band audio (2026-12-03) [S200]
+## 31. Heartbeat-list senders: no gain once the SNR is read from the audio (2026-12-03) [S200]
 
 Rob: "test heartbeat list senders". Not built into the decoder.
+
+**The first test below guessed the SNR** (the list round of `e32cb68` takes each reply's SNR from a list of 62 values). Rob's rule from the same day: the SNR is never guessed. Its figures do not count; the redo at the end of this section is the result.
 
 **Why.** Two of the 4 heartbeat frames of section 30 that only Deep gets, `VE4SS: KB1CAD HEARTBEAT SNR -16` and `KI5WTH: KD2UWR HEARTBEAT SNR -12`, come from Deep's full hint round (Deep part 6 of section 19). The other two come from reading scale 6.0, or the smoothed second attempt (part 0) for `KU4B: KD2UWR`. Neither sender was in the heard list (stations decoded in the 10 minutes before), but each had its own heartbeat in the 24-hour heartbeat list. The list round (whole-message matching, `baf982b`) tries heartbeat replies only from heard stations.
 
@@ -4197,7 +4203,35 @@ Rob: "test heartbeat list senders". Not built into the decoder.
 - The false-match limits were tested (section 13) with lists of 64 senders × 3 answered stations; this list reaches about 166 senders. No false match was seen here; a test at this list size was not run.
 - Processor: one side-by-side run, not checked against run-to-run variation.
 
-**Label: Normal adds 0.66% for +2.4% processor; Deep adds 0.46% for +0.9%.**
+First test, SNR guessed, does not count: Normal +0.66% for +2.4% processor, Deep +0.46% for +0.9%.
+
+### Redo with the SNR read from the audio (2026-12-03)
+
+Rob: "redo the heartbeat list senders test". Base: the `src` working tree as it stood (snapshot `git stash create` 4eba3e32, the same code as commit `26fbc4d` made after it: dead-start retry, the reply hint round that replaced the list round's heartbeat replies, 32 heard stations, 1-hour heartbeat memory; section 32 and 33). Test copy `scorecard\live\hbsend2\patch_hbsend2.py`: after the heard stations, the reply hint round also uses the station of every heartbeat in the heartbeat list as a sender (same skips as above). Both callsigns, the command and the flags fixed; the SNR number and the CRC decoded from the audio. Unit tests 19 of 19.
+
+- **14 clips of section 30** (their saved lists: 16 heard stations, 24-hour heartbeats): Normal now gets `VE4SS: KB1CAD HEARTBEAT SNR -16` and `KI5WTH: KD2UWR HEARTBEAT SNR -12`; nothing else changed.
+- **Recorded band audio**, same 4,366 periods, run script `chain_run.py` with `MAXHEARD=32`, `HBHOURS=1` (as the engine in `src`), both builds side by side:
+
+| Mode | Frames `src` | Test copy | Gain | Lost | Processor (one run) |
+|---|---:|---:|---:|---:|---:|
+| Normal | 1,065 | 1,065 | 0 (0.00%) | 0 | 722.4 s → 730.3 s (+1.1%) |
+| Deep | 1,075 | 1,075 | 0 (0.00%) | 0 | 1,242.6 s → 1,248.8 s (+0.5%) |
+
+The 7 frames the first test gained, by build (Normal / Deep):
+
+| Frame | `e32cb68` | First test (SNR guessed) | `src` | `src` + heartbeat senders |
+|---|---|---|---|---|
+| `WA8WQU: KD3CAQ HEARTBEAT SNR +05` | - / yes | yes / yes | yes / yes | yes / yes |
+| `N0EVH: KD3CAQ HEARTBEAT SNR -21` | - / - | yes / yes | yes / yes | yes / yes |
+| `KI5WTH: VA3CLN HEARTBEAT SNR -20` | - / - | yes / yes | yes / yes | yes / yes |
+| `KI5WTH: KO4CAA HEARTBEAT SNR -17` | - / yes | yes / yes | - / yes | - / yes |
+| `KI5WTH: KF0FSV HEARTBEAT SNR -15` | - / - | yes / yes | - / - | - / - |
+| `KI5WTH: N7UWX HEARTBEAT SNR -19` | - / - | yes / yes | - / - | - / - |
+| `KI5WTH: N0EVH HEARTBEAT SNR -05` | - / - | yes / yes | - / - | - / - |
+
+- `src` already decodes 3 of the 7 in Normal (which of its changes gets each was not checked). The 4 KI5WTH frames left (-24 to -30 dB) are decoded by neither `src` nor the test copy. The first test got them by scoring whole frames with a guessed SNR; the reply hint round has to read the SNR and the CRC from the audio. Whether KI5WTH was in each period's hint list, and whether the round's 9-sync start rule (section 32) skips these candidates, was not checked.
+
+**Label: Normal adds 0.00% for +1.1% processor; Deep adds 0.00% for +0.5%. Not built.**
 
 ## 32. The SNR is never guessed; 32 heard stations (2026-12-03) [S201]
 
@@ -4239,6 +4273,162 @@ The unit test of the expiry uses `kHeartbeatHours` itself and passes at 1 hour; 
 | Deep | 1,074 | 1,074 (0 gained, 0 lost) | 1,246.7 s → 1,245.6 s |
 
 **Label: 1-hour heartbeat memory: Normal 0.00%, Deep 0.00%, processor no change on this recording.** Frames that need a heartbeat heard more than 5 hours before cannot show on a 5.2-hour recording.
+
+## 34. A second decode at the period end, measured on recorded band audio (2026-12-03) [S203]
+
+Rob: "test the second decode at period end". Lead 1 of section 27, measured there only on saved periods. Nothing built.
+
+**Found first: the recorded-audio measurement decodes whole periods.** The recording is cut into one WAV per period (`scorecard\chain\chain_prep.py`): Normal 15.0 s, Fast 10.0 s, Slow 30.0 s, Turbo 6.0 s. `chain_run.py` hands each whole file to the decoder; the audio after the engine's decode point is not set to zero (checked on 10 Normal files: full level after 13.64 s). The live engine decodes at 13.64 s, 8.6 s and 26.28 s (Turbo again every second to its period end). So every recorded-audio figure so far (section 29's change-by-change measurement, sections 30, 31, 32 and 33) is for a decode at the period end. On this recording that reads 2 more Normal-mode frames than the engine's decode point (`26fbc4d`: 1,065 against 1,063).
+
+**Test** (`scorecard\live\enddec\enddec_run.py`, decoder `26fbc4d`, 32 heard stations, 1-hour heartbeat memory, as the engine):
+- Today's engine (`PLAN=cut`): one decode per period with the audio after the decode point set to zero (Normal 13.64 s, Fast 8.6 s, Slow 26.28 s; Turbo whole, as the engine decodes it to the period end).
+- With a second decode (`PLAN=both`): the same decode, then the whole period decoded again at its end; both decodes' frames kept, and both feed the heard and heartbeat lists at the time each decode ends.
+
+Recorded band audio (W3HFU 7.078 MHz, 18:44 to 23:58 UTC 2 December, 4,366 periods after audio gaps), the 4 runs side by side, processor one run, start-up included:
+
+| Mode | Today's engine | With the second decode | Gain | Lost | Processor |
+|---|---:|---:|---:|---:|---:|
+| Normal | 1,063 | 1,067 | +4 (+0.38%) | 0 | 704.9 s → 1,274.0 s (+80.7%) |
+| Deep | 1,072 | 1,077 | +5 (+0.47%) | 0 | 1,225.2 s → 2,258.1 s (+84.3%) |
+
+| Gained frame (speed, period) | Hz, dB, time | Mode |
+|---|---|---|
+| `2 NB AT U BEBINGTON I` (Fast, 1796240540; a later frame of a message, no sender) | 1509.5, -40, +2.90 s | Normal and Deep |
+| `WA8WQU: KD3CAQ HEARTBEAT SNR +11` (Fast, 1796247750) | 882.5, -8, +2.22 s | Normal and Deep |
+| `WA8WQU: KD2UWR HEARTBEAT SNR +01` (Fast, 1796248770) | 833.5, -9, +2.25 s | Normal and Deep |
+| `WA8WQU: KD3CAQ HEARTBEAT SNR +05` (Fast, 1796248970) | 634.0, +0, +2.23 s | Normal and Deep |
+| `KM4PVB: N8MIQ HEARTBEAT SNR -10` (Normal, 1796241210) | 623.4, -26, +0.11 s | Deep only |
+
+- Every gain comes from the second decode. 4 of the 5 are Fast frames starting 2.2 to 2.9 s late: WA8WQU's 3 gained frames all start 2.22 to 2.25 s after the period start, so they end after the engine's 8.6 s point (its other frames in the recording were not checked). No Normal-speed frame starting late (such as `W5SDR: KB2BYU` of section 30, DT 1.1 s) is in this recording.
+- The second decode's processor by speed (Normal mode, against today's 704.9 s): Normal periods +34.7%, Fast +23.0%, Slow +23.9%. Deep (against 1,225.2 s): Normal +39.1%, Fast +17.3%, Slow +30.1%.
+- A second decode at Fast only would keep the 4 Fast gains: Normal mode +0.38% for +23.0%, Deep +0.37% for +17.3%.
+
+**Label: Normal adds 0.38% for +80.7% processor; Deep adds 0.47% for +84.3%. At Fast only: Normal adds 0.38% for +23.0%; Deep adds 0.37% for +17.3%.**
+
+## 35. `attempt_decode` split into named steps, same decodes (2026-12-05) [S204]
+
+Rob chose three code fixes after the JS8Call-improved head dev called JS8Call Plus "spaghetti code". This section is fix 1, the decoder part. Nothing about decoding changes.
+
+**What changed.** `ChannelDecoder::attempt_decode` in `src/decoder/legacy_decoder.cpp` was one function: 912 lines at `928b364`, 969 at `26fbc4d`. Its working values now sit in one `Attempt` struct, and each part is its own member function, in the order they run: `fit_candidate` (time and frequency fit), `read_tones` (tone power, sync count), `read_bits` (bit readings; dead-start weights on main), `build_block_llr`, `build_spread`, then one decode route: `decode_list` (list round), `decode_tone_noise` (tone-noise retry), `decode_passes` (passes 1 to 11), `decode_hints` (callsign, answered-station and reply hints), with `finish` reporting a frame. `attempt_decode` itself is 36 lines. The code inside each part is the old code, unchanged.
+
+- Branch `split-928b364`, commit `2c6f353` on `928b364` (the decoder JS8Call Plus carries; Rob: JS8Call Plus gets no decoder update now). JS8Call Plus vendors `2c6f353`.
+- Main: the same split with `e32cb68` and `26fbc4d` in it, merge commit `1303c1e`.
+
+**Check: every frame the same.** Recorded band audio (W3HFU 7.078 MHz, 18:44 UTC 2 December onward, 5,602 periods, every speed, whole periods as section 34 explains), each build run in Normal and Deep mode with the heard list its own decodes give (`scorecard\split-2026-12-05\run.sh`, `compare.py`). A period counts as the same when its frames match in text, frequency, time offset, SNR and frame type.
+
+| Build | Mode | Frames before | Frames after | Periods that differ | Processor before → after |
+|---|---|---:|---:|---:|---:|
+| `928b364` → `2c6f353` | Normal | 1,229 | 1,229 | 0 of 5,602 | 910 s → 909 s |
+| `928b364` → `2c6f353` | Deep | 1,242 | 1,242 | 0 of 5,602 | 1,537 s → 1,532 s |
+| main `eb9829f` → split | Normal | 1,231 | 1,231 | 0 of 5,602 | 916 s → 834 s (load, see below) |
+| main `eb9829f` → split | Deep | 1,243 | 1,243 | 0 of 5,602 | 1,545 s → 1,417 s (load, see below) |
+
+Processor is one run each. The `928b364` pair both ran beside 3 to 5 other runs for most of their time and came out within 0.4%. Main's split ran alone after the others had finished, so its lower processor time is lighter load on the machine, not the split.
+
+Also the same: the 9 CI fixture files in Normal, Fast, Turbo and Slow, both modes (Normal 34 frames, Deep 37, Slow 2); the project tests, 19 of 19 passed on both splits. JS8Call Plus's own `JS8::Decoder` (with the other two fixes) gives the same frames as the `928b364` test program on the 120 busiest Normal periods: 584 in Normal, 594 in Deep (test harness `js8call-plus-build\test-split-2026-12-05\harness.cpp`, hints off).
+
+**Label: adds 0.00% for 0% processor in both modes; the code is split into named steps.**
+
+## 36. Code cleanup on main: seven fixes, every frame the same (2026-12-05) [S205]
+
+Rob: "IMAGINE THE DEVS ARE GOING TO DO AN AUDIT", then "ITS ONE BRANCH", "delete the extra branch, clean up main only". Nothing about decoding changes.
+
+**One branch.** Branch `split-928b364` and its worktree `scorecard\split928` are deleted. Its commit `2c6f353` stays in main's history through merge `1303c1e`, so JS8Call Plus's `vendor\js8core-plus\SOURCE.txt` now names it "in js8core-plus main history" (JS8Call Plus `d9de5182`). Nothing else in JS8Call Plus changed.
+
+**The seven fixes,** one commit each on main, in this order:
+
+| Fix | What changed |
+|---|---|
+| 1. `operator()` into rounds | The period's work is one call per round: `run_passes`, `resubtract_round`, `tone_noise_round`, `answered_hint_round`, `reply_hint_round`, `list_round`, sharing one `Period` struct. |
+| 2. One helper per repeated block | Blocks written out several times are now one function each: `field`, `put_field`, `frame_type`, `is_directed`, `directed_hint`, `heartbeat_reply_hint`, `max_bit_metrics`, `soft_bit_metrics`, `report`, `retry_spots`. |
+| 3. One round value instead of 8 switches | Eight member switches (`smooth_fit_`, `local_noise_`, `dead_start_`, `tone_noise_`, `list_only_`, `leftover_pass_`, `answered_only_`, `reply_only_`) and the values they carried between calls are replaced by a `Try` (a `Round` and a `Retry`) passed into `attempt_decode`, which returns a `Result`. |
+| 5. Functions over 100 lines split | Candidate search, dead-start weights, local noise, the wide reading, passes, last try and tone-noise reading are their own functions. Longest decoder function now `fit_candidate`, 99 lines. |
+| 7. LDPC and engine | `belief_propagation` (`src/decoder/ldpc.cpp`) is about 35 lines, with `demap`, `decide`, `failed_checks`, `disagreements`, `send_to_checks`, `send_to_bits`. `submit_capture` (`src/engine/engine.cpp`) calls `capture_format_ok`, `follow_capture_timing`, `log_capture_level`, `resample_capture`, `store_capture`, `queue_spectra`. |
+| 6. Plain-word comments | The 19 comments that pointed to this note ("S131", "research note, section 30") now give the reason and the measurement themselves. |
+| 4. The decoder file split by job | `src/decoder/legacy_decoder.cpp` (3,229 lines) is now 128 lines (`legacy_decode`, `legacy_encode`) plus `src/decoder/legacy/`: `common.hpp` (settings with their measurements, helpers), `channel_decoder.hpp` (the class), `setup.hpp`, `candidates.hpp`, `readings.hpp`, `decoding.hpp`, `hints.hpp`, `subtraction.hpp`, `rounds.hpp`. Still one translation unit, code moved unchanged. The README file tree and the Deep comment in `include/js8core/decoder_state.hpp` point at the new files. |
+
+**Check after every fix: every frame the same.** The recorded band audio of section 35 (5,602 periods, every speed), Normal and Deep, each build with the heard list its own decodes give, against main `1303c1e` (Normal 1,231 frames, Deep 1,243). A period counts as the same when its frames match in text, frequency, time offset, SNR and frame type.
+
+| Fix | Normal frames | Normal periods that differ | Deep frames | Deep periods that differ |
+|---|---:|---:|---:|---:|
+| main `1303c1e` (base) | 1,231 | | 1,243 | |
+| 1. `operator()` into rounds | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| 2. One helper per repeated block | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| 3. One round value | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| 5. Functions over 100 lines | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| 7. LDPC and engine | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| 6. Plain-word comments | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| 4. Decoder file split by job | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+
+Runs that reached their time limit (several runs shared the machine) were finished with `resume.sh`, which replays the saved periods into the heard list and decodes only the missing ones. Also after every fix: no compiler warning in the changed files (`-Wall -Wextra -Wshadow`), and the 9 CI fixture files in Normal, Fast, Turbo and Slow, both modes, give the same frames (Normal 34, Deep 37, Slow 2). The 19 project tests passed after fixes 1, 7 and 4 (the last state).
+
+**Left as found:**
+- `kLastTryNearHz` (3 Hz) is used only by the re-subtraction round's skip; its name is from the near-frame rule removed in section 30.
+- `src/engine/engine.cpp`: `start` 116 lines and `render_tx_audio` 130 lines. Both came long from JS8Core (120 and 117 lines there); ours added the left/right channel choice to `render_tx_audio`.
+- 2 unused-function warnings in `src/protocol/varicode_support.cpp`, JS8Core's file, untouched.
+
+**Processor: the same.** The runs above shared the machine with up to 7 others, so their processor times are not comparable. Main `1303c1e` and the final state (fix 4) were then run side by side, alone on the machine (`cpupair.sh`, one run each): Normal 879.1 s against 880.3 s (+0.1%), Deep 1,498.2 s against 1,501.1 s (+0.2%), every frame the same again.
+
+**Label: adds 0.00% for +0.1% processor in Normal and +0.2% in Deep (one run each); the code is split by job.**
+
+## 37. Second cleanup for a dev audit; JS8Call Plus moved to the clean decoder (2026-12-05) [S206]
+
+Rob: "we need to prepare the code for another dev audit", "swap to the new decoder", "priority with this is code cleanup". Nothing about decoding changes in js8core-plus. JS8Call Plus gets the decoder main already had.
+
+**A read of main `ffe2dcd` (the state after section 36) found:**
+
+| Finding | Done |
+|---|---|
+| `decode_passes` looped over pass numbers 1 to 10, with the meaning of each number in comments, and skipped numbers by changing the loop counter | Batch B |
+| `run_passes` was a loop that changed its own counter to reach the leftover pass | Batch B |
+| Bare limit numbers in the decode steps (60, 39, 35, 30, 24, 150, 2.83, 6.0 and others) | Batch B: named in `src/decoder/legacy/common.hpp`, each with where it comes from |
+| 49 lines at the top of functions that gave local names to `Attempt` members (`auto& payload = a.payload;`) | Batch A |
+| The check `kRefineRounds > 0`, always true | Batch B |
+| `kSpectrumInterval` in `src/engine/engine.cpp`, unused since `18b266a`; clang warns, gcc does not | Batch C |
+| A comment in `src/engine/callsign_hints.hpp` named a person | Batch C |
+| JS8Call Plus carried the old one-file decoder copy (`2c6f353`), and built 7 js8core-plus files it never calls | Below |
+| `ChannelDecoder` is one class with over 40 member functions | Left: Rob |
+| The nine `src/decoder/legacy/*.hpp` files compile as one translation unit | Left: Rob |
+| Long comments carrying test results | Left: Rob |
+| The decoder has end-to-end tests only (fixtures, recorded periods), no test per function | Left |
+
+**Three batches,** one commit each on main:
+
+| Batch | Commit | What changed |
+|---|---|---|
+| A. Members used directly | `cbfdee0` | The 49 local-name lines in `decoding.hpp` (24) and `readings.hpp` (25) are gone; the code says `a.payload`. |
+| B. Named steps and limits | `23921b1` | `decode_passes` is two loops over named values: six `Belief` steps (`amplitude`, `logarithmic`, `erased_first`, `erased_second`, `rescue`, `block`) and four `LastTry` readings (`one_tone`, `two_tone`, `three_tone`, `spread`). `run_passes` calls the new `search_pass` for each of `kOrdinaryPasses` (3) passes, the first `kSubtractingPasses` (2) with subtraction, then once for the leftover pass. 22 named constants replace the bare numbers. `all_zero` and `belief_plausible` replace two tests written out several times. The `kRefineRounds > 0` check is gone. |
+| C. Unused constant | `3adaa72` | `kSpectrumInterval` removed from `engine.cpp`; "(Rob)" out of one comment in `callsign_hints.hpp`. No decoder file changes. |
+
+The limits 60, 35 (with sync score under 2.0), 39 and 30 are JS8Call's own: JS8Call-improved v3.0.3 `JS8_Mode/JS8.cpp` lines 1554 to 1557, read there before naming them.
+
+**Check: every frame the same.** Same recording and rule as section 36 (5,602 periods, every speed, against main `1303c1e`).
+
+| Batch | Normal frames | Normal periods that differ | Deep frames | Deep periods that differ |
+|---|---:|---:|---:|---:|
+| main `1303c1e` (base) | 1,231 | | 1,243 | |
+| A. Members used directly | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+| B. Named steps and limits | 1,231 | 0 of 5,602 | 1,243 | 0 of 5,602 |
+
+After A, B and C: no compiler warning in the changed files (`-Wall -Wextra -Wshadow`, gcc), the 9 CI fixture files give the same frames (Normal 34, Deep 37, Slow 2). The 19 project tests passed after B and after C. C changes no decoder file, so it has no recorded-period run of its own.
+
+**Processor: the same.** Main `1303c1e` and batch B side by side, alone on the machine (`cpupair.sh`, one run each): Normal 873.3 s against 877.9 s (+0.5%), Deep 1,489.7 s against 1,498.2 s (+0.6%), every frame the same again.
+
+**Label: adds 0.00% for +0.5% processor in Normal and +0.6% in Deep (one run each, main `1303c1e` to batch B, which includes the seven fixes of section 36); the decode steps and limits have names.**
+
+**JS8Call Plus (`E:\new-w3bguru-websites\js8call-plus`, commit `50b2345a`):**
+- `vendor\js8core-plus` is now js8core-plus `3adaa72`: 6 files replaced (`include\js8core\decoder_state.hpp`, `include\js8core\engine.hpp`, `src\decoder\ldpc.cpp`, `src\decoder\legacy_decoder.cpp`, `src\engine\callsign_hints.hpp`, `src\engine\engine.cpp`) and `src\decoder\legacy\` (9 files) added. Every file under `vendor\js8core-plus` except `SOURCE.txt` is byte-for-byte the js8core-plus file. `SOURCE.txt` and the comment above `add_library(js8core_plus` in `CMakeLists.txt` both name `3adaa72` (the comment said `f28d30c`).
+- This moves the app's decoder from `2c6f353` (`928b364`) to main: the near-frame rule removed (`e32cb68`, section 30) and the dead-start retry, SNR never guessed, 32 heard stations and heartbeat memory of 1 hour (`26fbc4d`, sections 24, 32, 33). `JS8_Mode\JS8.cpp` needed no change.
+- `CMakeLists.txt` no longer builds 7 js8core-plus files the app never calls: `src/placeholder.cpp`, `src/engine/engine.cpp`, `src/dsp/flatten.cpp`, `src/dsp/resampler.cpp`, `src/tx/modulator.cpp`, `src/protocol/submode.cpp`, `src/protocol/constants.cpp`. Found from the symbols `JS8.cpp.obj` needs (`llvm-nm` on `libjs8core_plus.a`). The files stay in `vendor\js8core-plus`.
+- Windows build (llvm-mingw, `build.ps1 -Step build`): builds, no warning in a js8core-plus file.
+- Match test: the app's own `JS8::Decoder` (harness, callsign hints off) against the js8core-plus test program of batch B on the 120 busiest Normal-speed periods: Normal 587 frames, Deep 596, every line identical (text, frequency, time offset, SNR, type, quality). With `2c6f353` the same periods gave 584 and 594.
+- Not done: the app was not started, no installer was built, nothing was released.
+
+**Left as found:**
+- The three larger findings in the table above (Rob: leave).
+- `kLastTryNearHz`, the two long engine functions and the 2 warnings in `src/protocol/varicode_support.cpp`, as in section 36.
+- Frame-layout numbers (7, 29, 36, 43: Costas block length and where the three blocks start) appear bare in 12 lines, as they do in JS8Core's own `legacy_decoder.cpp`.
+- JS8Call Plus files nobody uses: `JS8_Mode\FrequencyTracker.cpp` and `.h` (compiled, never called), `JS8_Mode\ldpc_feedback.h`, `JS8_Mode\soft_combiner.h`, `JS8_Mode\whitening_processor.h`, `tools\tracking_diag.cpp`, `tools\whitening_diag.cpp`; and the 7 js8core-plus files above. Deleting is Rob's call.
 
 ## Sources
 
@@ -4443,6 +4633,10 @@ The unit test of the expiry uses `kHeartbeatHours` itself and passes at 1 hour; 
 | S197 | Heartbeat matching built, 2026-12-02: `include/js8core/decoder_state.hpp`, `src/decoder/legacy_decoder.cpp`, `src/engine/callsign_hints.hpp`, `include/js8core/engine.hpp`, `tools/wav_decode_test.cpp`, `tools/callsign_hints_test.cpp`; `ctest`; fixtures; `scorecard\live\hb_run2.py` (BIN = built decoder) against the [S196] results; `/tmp/hb_noise.py` on `/tmp/b_hb`; JS8Call Plus `vendor/js8core-plus` patched, `js8call-plus-build\build.ps1 -Step build` | Built; checked |
 | S198 | Change-by-change measurement, 2026-12-02: recordings from the VPS live test (`server.py` recording, `recordings/YYYYMMDD-HH.bin`), copied to `scorecard\chain\rec\`; test machine `js8chain` (linux/amd64) with the 38 builds in `/opt/dec/`; `scorecard\chain\chain_prep.py`, `chain_run.py`, `chain_round.sh`, `chain_loop.sh`, `chain_table.py`, frame texts from `/opt/chain_note`; results `scorecard\chain\out\` (round 5, cut-off 20:53:10 UTC) | Running; counted to round 5 |
 | S199 | Heartbeat misses, 2026-12-03: VPS `results/live.jsonl` (read over SSH, counting scripts piped in; `/tmp/hbshare.py` copied there), 14 clips copied to `scorecard\live\hbclips\` with per-period lists `rows.jsonl`; test machine `js8live`: builds `/tmp/b_f28` (`f28d30c`), `/tmp/b_hbc` (`928b364`), `/tmp/b_ds3` (working tree with the dead-start retry), `/tmp/b_nonear` (`928b364` + `JS8_NONEAR`); scripts `scorecard\live\hbmiss_run.py`, `hbclips\probe4.py` (`/tmp/frame_probe`), `hbclips\tonepow.py`, `hbclips\nn_text.py`, `nonear_runs.sh` with `hb_run2.py` on `/tmp/al_rows.jsonl` and `/tmp/al_fk.jsonl`, `fake_check.py`; `/tmp/unpack` rebuilt from `hbclips\unpack_tool.cpp`; rule removed: `/tmp/b_ds3` (working tree), recorded audio in `js8chain` with a copy of `scorecard\chain\chain_run.py` in `scorecard\live\hbclips\chainnr\` (build `wtnr`, results `wtnr.*.jsonl`, side-by-side processor runs `cpu\`), `compare.py` | Run and counted; rule removed |
-| S200 | Heartbeat-list senders, 2026-12-03: live log `scorecard\live\newclips3\live.jsonl` (sender counts, script in the session scratchpad); test copy `scorecard\live\hbsend\patch_hbsend.py` on `e32cb68`; test machine `js8live`: `/tmp/b_e32`, `/tmp/b_hbs`, Deep parts `/tmp/b_dp` (`scorecard\live\patch_deepparts.py` on `e32cb68`), `/tmp/dp4.py`, `/tmp/hbs_run.py` (from `hbmiss_run.py`), `/tmp/one.py`; recorded audio in `js8chain` with a copy of `scorecard\chain\chain_run.py` in `scorecard\live\hbsend\` (builds `e32`, `hbs`, results `out\`), `compare.py` | Run and counted |
+| S200 | Heartbeat-list senders, 2026-12-03: live log `scorecard\live\newclips3\live.jsonl` (sender counts, script in the session scratchpad); test copy `scorecard\live\hbsend\patch_hbsend.py` on `e32cb68`; test machine `js8live`: `/tmp/b_e32`, `/tmp/b_hbs`, Deep parts `/tmp/b_dp` (`scorecard\live\patch_deepparts.py` on `e32cb68`), `/tmp/dp4.py`, `/tmp/hbs_run.py` (from `hbmiss_run.py`), `/tmp/one.py`; recorded audio in `js8chain` with a copy of `scorecard\chain\chain_run.py` in `scorecard\live\hbsend\` (builds `e32`, `hbs`, results `out\`), `compare.py`; redo: snapshot 4eba3e32 of `src` built as `/tmp/b_s`, test copy `/tmp/b_s2` (`scorecard\live\hbsend2\patch_hbsend2.py`), `/tmp/hbs2_run.py`, recorded audio with a copy of `scorecard\live\snrfix\chain_run.py` in `scorecard\live\hbsend2\` (builds `srcnow`, `srchbs`, results `out\`), `compare.py` | Run and counted |
 | S201 | SNR fix and 32 heard stations, 2026-12-03: `scorecard\live\snrfix\` (`patch_snrfix.py` on `e32cb68`'s `legacy_decoder.cpp`, `patch_test32.py` on `tools/callsign_hints_test.cpp`, `chain_run.py` with `MAXHEARD`, `compare.py` with `OUT`, `snr_check.py` against `vps_hbreplies.jsonl` (VPS `results/live.jsonl` heartbeat-reply rows, periods 1796237000 to 1796252400), `sender_place.py`; results `out\` first run with builds `e32`, `snr` (from 7 sync), `snr32`, `snr9`; `out2\` side-by-side run `e32`, `snr9`, `snr9_32`); test machine `js8chain`, `/src/snr*`, `/bld/snr*`, `/opt/dec/snr*`, `/tmp/cp` periods; live-log station counts per 10 minutes from `scorecard\live\newclips3\live.jsonl` (script in the session scratchpad); `src` built and tested as `/src/wt2` | Built; run and counted |
 | S202 | Heartbeat memory 1 hour, 2026-12-03: `src/engine/callsign_hints.hpp`, `include/js8core/engine.hpp`; `src` built and tested as `/src/wt3` in `js8chain`; `scorecard\live\snrfix\chain_run.py` with `HBHOURS`, build `snr9_32`, results `out3\` (`hb24`, `hb1`), `compare.py`; grid changes from `scorecard\live\newclips3\live.jsonl` (script in the session scratchpad) | Built; run and counted |
+| S203 | Second decode at the period end, 2026-12-03: recording `/tmp/cp` in `js8chain` (WAV lengths and levels after 13.64 s checked), decoder `/opt/dec/srcnow` (= `26fbc4d`), run script `scorecard\live\enddec\enddec_run.py` (`PLAN=cut`, `PLAN=both`, `MAXHEARD=32`, `HBHOURS=1`, `CUTOFF=1796252292`), results `scorecard\live\enddec\out\`, `compare.py`, processor by speed counted in place | Run and counted |
+| S204 | `attempt_decode` split, 2026-12-05: branch `split-928b364` commit `2c6f353` (worktree `scorecard\split928`), main's split `scorecard\split-2026-12-05\main_split.cpp`; recording `/tmp/cp` in `js8chain` (5,602 periods), builds `/opt/dec/base928`, `split928`, `main`, `splitmain`, run script `scorecard\split-2026-12-05\run.sh`, `compare.py`, results `out\`; fixtures `scorecard\wav0`; ctest in `/bld/split928`, `/bld/splitmain`; JS8Call Plus harness `js8call-plus-build\test-split-2026-12-05\harness.cpp` on 120 periods | Run and counted |
+| S205 | Code cleanup on main, 2026-12-05: snapshots `scorecard\split-2026-12-05\fix1.tar` to `fix7.tar` (one per fix, `git archive` of `git stash create`), edit scripts in the session scratchpad (`fix1_body.cpp`, `fix2.py`, `fix3.py`, `fix5.py`, `fix6.py`, `fix7_ldpc.py`, `fix7_engine.py`, `fix4.py`); builds `/opt/dec/fix1` to `fix7` and warning builds `/bld/fix*w` in `js8chain`; recording `/tmp/cp` (5,602 periods); `run2.sh`, `resume.sh`, `compare.py`, `fixtures.sh`, `cpupair.sh`, results `out\`; ctest in `/bld/fix1`, `/bld/fix7`, `/bld/fix4` | Built; run and counted |
+| S206 | Second cleanup, 2026-12-05: snapshots `scorecard\split-2026-12-05\cleana.tar`, `cleanb.tar`, `cleanc.tar`; edit scripts in the session scratchpad (`clean_a.py`, `clean_b.py`, `clean_b_passes.cpp`); builds `/opt/dec/cleana`, `cleanb`, `cleanc` and warning builds `/bld/clean*w` in `js8chain`; `run2.sh cleana`, `cpupair.sh cleanb`, results `out\cleana.*.jsonl`, `out\cpu_splitmain.*.jsonl`, `out\cpu_cleanb.*.jsonl`; ctest in `/bld/cleanb`, `/bld/cleanc`; JS8Call Plus: `E:\new-w3bguru-websites\js8call-plus-build\build.ps1 -Step build`, harness `E:\new-w3bguru-websites\js8call-plus-build\test-split-2026-12-05\harness.exe`, 120 periods `scorecard\split-2026-12-05\wav\`, outputs `toolb.*.txt`, `appc.*.txt` | Built; run and counted |
