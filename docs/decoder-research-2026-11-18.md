@@ -4430,6 +4430,45 @@ After A, B and C: no compiler warning in the changed files (`-Wall -Wextra -Wsha
 - Frame-layout numbers (7, 29, 36, 43: Costas block length and where the three blocks start) appear bare in 12 lines, as they do in JS8Core's own `legacy_decoder.cpp`.
 - JS8Call Plus files nobody uses: `JS8_Mode\FrequencyTracker.cpp` and `.h` (compiled, never called), `JS8_Mode\ldpc_feedback.h`, `JS8_Mode\soft_combiner.h`, `JS8_Mode\whitening_processor.h`, `tools\tracking_diag.cpp`, `tools\whitening_diag.cpp`; and the 7 js8core-plus files above. Deleting is Rob's call.
 
+## 38. No guessing above 2,500 Hz (2026-12-08) [S207]
+
+**The report.** JS8Call Plus issue #3 (KE0ZDH, 1.0.4, Windows 11, FTX-1): several stations at -60 dB in the call list, on 80 m and 40 m, with deep decoding on and off. His screenshot: K8DDV decoded at 951 Hz in the message window ("K8DDV: KE0ZDH SNR -04" at 02:57:57, "K8DDV: KE0ZDH NEWS: 2 PAST 8H, GEORGIA AND TORNADO, 1, 4H AGO" at 02:59:41), a strong signal at about 950 to 1,000 Hz on the waterfall, and in the call list K8DDV at **15s, -60 dB, 3937 Hz, -350 ms**. The -60 dB rows in that call list:
+
+| Call | Offset |
+|---|---:|
+| K7ETC | 330 Hz |
+| KB3HWM | 2,783 Hz |
+| KB1CAD | 3,441 Hz |
+| KA1MF | 3,522 Hz |
+| K6XIX | 3,546 Hz |
+| K8HTL/QRP | 3,856 Hz |
+| K8DDV | 3,937 Hz |
+| KB1MCT | 4,774 Hz |
+| KB8JEP | 4,907 Hz |
+
+8 of the 9 sit above 2,700 Hz; his waterfall shows up to about 2,500 Hz.
+
+**What -60 dB is.** The lowest SNR the decoder prints (`decoding.hpp`, the SNR line in `finish`): the power on the frame's tones over the whole frame, against the noise level; anything at most 0.16% above the noise level, or below it, prints as -60. A -60 frame is a guessed frame with no signal measured under it. The guess steps are the callsign hints (heard stations and own call), the answered-station hints, the heartbeat-reply hints and the heartbeat list. Rob: "we want to guess sometimes, and sometimes we'll be wrong."
+
+**Why the live test showed few.** Live VPS since 21:26 UTC 3 Dec (js8core-plus `26fbc4d`, same decoding as `3adaa72`): 26,966 frames from js8core-plus, 10 at -60 dB, none of them decoded by the other four decoders. 8 of the 10 are "@HB HEARTBEAT" frames from the heartbeat list, quality -0.35 to -0.58, time offsets -3.56 s to +1.23 s; 2 are heartbeat replies from N0AAS. Every one names a station js8core-plus decoded 5 to 22 minutes earlier. The live test searches 0 to 2,500 Hz (`src/engine/engine.cpp` line 204, `nfb = 2500`) and has never decoded a frame above 2,502 Hz. JS8Call Plus searches 0 to 5,000 Hz (`JS8_UI/mainwindow.cpp` line 2124, unless the waterfall filter is on). The guessing was measured only below 2,500 Hz.
+
+**The change (Rob: "go with option A"), commit `aaa8985`.** `kGuessMaxHz = 2500` in `src/decoder/legacy/common.hpp`; `decode_hints` and `decode_list` in `src/decoder/legacy/decoding.hpp` make no guess on a spot above it. Plain decoding still searches the whole range it is given. Option B, the whole app limited to 2,500 Hz, would stop decoding real signals above 2,500 Hz; not chosen.
+
+**Check.** Copies only (`scorecard\synth_gen.cpp` with a frequency shift, `tools\wav_decode_test.cpp` with a 200 to 5,000 Hz search), container `js8guess`: the same 90 directed-frame files (seed 401, levels -21, -23, -25, 30 files each, 4 signals each), with the generator's own call and 16 heard calls as hints, decoded by main `0b9fbe1` (old) and the change (new). Right = the frame sent in that file.
+
+| Signals at | Old right | New right | Old wrong | New wrong |
+|---|---:|---:|---:|---:|
+| 500 to 2,050 Hz | 92 | 92 | 0 | 0 |
+| 2,600 to 4,150 Hz | 96 | 47 | 0 | 0 |
+
+Above 2,500 Hz, the 16 frames from unknown to unknown calls (no hint can help them) stay; the 49 frames lost are guessed frames, which is what the change stops. Below 2,500 Hz every frame is the same. The 19 project tests passed.
+
+**Label: on the live test and the recorded audio, adds 0.00% for 0.00% processor; both search only up to 2,500 Hz, where nothing changes. In JS8Call Plus it stops guessing at 2,500 to 5,000 Hz; not measured there.**
+
+**Not covered:** a guessed frame at -60 dB below 2,500 Hz (K7ETC at 330 Hz; the 10 live ones). What KE0ZDH's audio holds above 3,000 Hz (his radio's filter) is not known, nor which guess step made the K8DDV frame (his ALL.TXT would show it). His other report, decoding that stopped mid-message while K8DDV's time offset moved from about -0.6 s to -1.76 s in half an hour, is not looked at here.
+
+**JS8Call Plus:** both files copied into `vendor\js8core-plus\src\decoder\legacy\`; `SOURCE.txt` and the `CMakeLists.txt` comment name `aaa8985`. Not built; JS8Call Plus 1.0.7 (`f775f819`) is out without it; Rob builds 1.0.8 later.
+
 ## Sources
 
 | ID | Source | How far I checked it |
@@ -4640,3 +4679,4 @@ After A, B and C: no compiler warning in the changed files (`-Wall -Wextra -Wsha
 | S204 | `attempt_decode` split, 2026-12-05: branch `split-928b364` commit `2c6f353` (worktree `scorecard\split928`), main's split `scorecard\split-2026-12-05\main_split.cpp`; recording `/tmp/cp` in `js8chain` (5,602 periods), builds `/opt/dec/base928`, `split928`, `main`, `splitmain`, run script `scorecard\split-2026-12-05\run.sh`, `compare.py`, results `out\`; fixtures `scorecard\wav0`; ctest in `/bld/split928`, `/bld/splitmain`; JS8Call Plus harness `js8call-plus-build\test-split-2026-12-05\harness.cpp` on 120 periods | Run and counted |
 | S205 | Code cleanup on main, 2026-12-05: snapshots `scorecard\split-2026-12-05\fix1.tar` to `fix7.tar` (one per fix, `git archive` of `git stash create`), edit scripts in the session scratchpad (`fix1_body.cpp`, `fix2.py`, `fix3.py`, `fix5.py`, `fix6.py`, `fix7_ldpc.py`, `fix7_engine.py`, `fix4.py`); builds `/opt/dec/fix1` to `fix7` and warning builds `/bld/fix*w` in `js8chain`; recording `/tmp/cp` (5,602 periods); `run2.sh`, `resume.sh`, `compare.py`, `fixtures.sh`, `cpupair.sh`, results `out\`; ctest in `/bld/fix1`, `/bld/fix7`, `/bld/fix4` | Built; run and counted |
 | S206 | Second cleanup, 2026-12-05: snapshots `scorecard\split-2026-12-05\cleana.tar`, `cleanb.tar`, `cleanc.tar`; edit scripts in the session scratchpad (`clean_a.py`, `clean_b.py`, `clean_b_passes.cpp`); builds `/opt/dec/cleana`, `cleanb`, `cleanc` and warning builds `/bld/clean*w` in `js8chain`; `run2.sh cleana`, `cpupair.sh cleanb`, results `out\cleana.*.jsonl`, `out\cpu_splitmain.*.jsonl`, `out\cpu_cleanb.*.jsonl`; ctest in `/bld/cleanb`, `/bld/cleanc`; JS8Call Plus: `E:\new-w3bguru-websites\js8call-plus-build\build.ps1 -Step build`, harness `E:\new-w3bguru-websites\js8call-plus-build\test-split-2026-12-05\harness.exe`, 120 periods `scorecard\split-2026-12-05\wav\`, outputs `toolb.*.txt`, `appc.*.txt` | Built; run and counted |
+| S207 | No guessing above 2,500 Hz, 2026-12-08: JS8Call Plus issue #3 and its screenshot (read in the in-app browser); live VPS `~/js8live/results/live.jsonl` (rows after 21:26 UTC 3 Dec, read over SSH); container `js8guess` (4 cores): builds `/tmp/bold` (`0b9fbe1`) and `/tmp/bnew` (the change), test copies with `NFB` and `SHIFT`, sets `/tmp/set0`, `/tmp/set2100`; scripts `setup.sh`, `run.sh`, `score.py` in the session scratchpad; ctest 19 of 19 in `/tmp/b` | Built; run and counted |
