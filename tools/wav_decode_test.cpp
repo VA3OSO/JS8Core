@@ -91,8 +91,9 @@ std::string hex_text(std::string const& payload) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  // Options: --records, --deep, --hint-own CALL, --hint-heard CALL[@dt][,CALL[@dt]...],
-  // --hint-heartbeats FRAME[,FRAME...]
+  // Options: --records, --deep, --hint-own CALL,
+  // --hint-heard CALL[@dt[@speeds]][,...], --hint-heartbeats FRAME[@speeds][,...]
+  // speeds: the speed-rule bits (DecodeState::hint_heard_speeds), decimal.
   bool records = false;
   bool deep = false;
   std::uint32_t hint_own = 0;
@@ -101,6 +102,10 @@ int main(int argc, char** argv) {
   std::vector<std::uint64_t> hint_heard_texts;
   std::vector<float> hint_heard_text_dt;
   std::vector<std::string> hint_heartbeats;
+  std::vector<std::uint32_t> hint_heard_speeds;
+  std::vector<std::uint32_t> hint_heard_text_speeds;
+  std::vector<std::uint32_t> hint_heartbeat_speeds;
+  bool speeds_given = false;
   int mode_arg = 1;
   for (; mode_arg < argc; ++mode_arg) {
     std::string const option = argv[mode_arg];
@@ -122,21 +127,31 @@ int main(int argc, char** argv) {
           // seconds (DecodeState::hint_heard_dt); without it, none is known.
           std::string item = list.substr(start, end - start);
           float dt = std::numeric_limits<float>::quiet_NaN();
+          // CALL@dt@speeds: the speeds the station was heard at (speed rule).
+          std::uint32_t speeds = ~0u;
           if (auto const at = item.find('@'); at != std::string::npos) {
-            dt = std::stof(item.substr(at + 1));
+            std::string rest = item.substr(at + 1);
             item.resize(at);
+            if (auto const at2 = rest.find('@'); at2 != std::string::npos) {
+              speeds = static_cast<std::uint32_t>(std::stoul(rest.substr(at2 + 1)));
+              speeds_given = true;
+              rest.resize(at2);
+            }
+            if (!rest.empty()) dt = std::stof(rest);
           }
           // A stroked callsign other than "/P" goes as 50-bit text
           // (DecodeState::hint_heard_texts).
           if (protocol::varicode::is_compound_callsign(item)) {
             hint_heard_texts.push_back(protocol::varicode::pack_alphanumeric50(item));
             hint_heard_text_dt.push_back(dt);
+            hint_heard_text_speeds.push_back(speeds);
           } else {
             bool portable = false;
             std::uint32_t call = protocol::varicode::pack_callsign(item, &portable);
             if (portable) call |= kHintPortable;
             hint_heard.push_back(call);
             hint_heard_dt.push_back(dt);
+            hint_heard_speeds.push_back(speeds);
           }
         }
         start = end + 1;
@@ -148,7 +163,18 @@ int main(int argc, char** argv) {
       std::size_t start = 0;
       while (start <= list.size()) {
         std::size_t const end = std::min(list.find(',', start), list.size());
-        if (end > start) hint_heartbeats.push_back(list.substr(start, end - start));
+        if (end > start) {
+          // FRAME@speeds: the speeds the heartbeat was heard at (speed rule).
+          std::string item = list.substr(start, end - start);
+          std::uint32_t speeds = ~0u;
+          if (auto const at = item.find('@'); at != std::string::npos) {
+            speeds = static_cast<std::uint32_t>(std::stoul(item.substr(at + 1)));
+            speeds_given = true;
+            item.resize(at);
+          }
+          hint_heartbeats.push_back(item);
+          hint_heartbeat_speeds.push_back(speeds);
+        }
         start = end + 1;
       }
     } else {
@@ -158,7 +184,7 @@ int main(int argc, char** argv) {
   if (argc < mode_arg + 2) {
     std::fprintf(stderr,
                  "usage: %s [--records] [--deep] [--hint-own CALL] "
-                 "[--hint-heard CALL[@dt],...] [--hint-heartbeats FRAME,...] "
+                 "[--hint-heard CALL[@dt[@speeds]],...] [--hint-heartbeats FRAME[@speeds],...] "
                  "<mode A|B|C|E> <file.wav>...\n", argv[0]);
     return 2;
   }
@@ -194,6 +220,11 @@ int main(int argc, char** argv) {
     state.hint_heard_texts = hint_heard_texts;
     state.hint_heard_text_dt = hint_heard_text_dt;
     state.hint_heard_heartbeats = hint_heartbeats;
+    if (speeds_given) {
+      state.hint_heard_speeds = hint_heard_speeds;
+      state.hint_heard_text_speeds = hint_heard_text_speeds;
+      state.hint_heard_heartbeat_speeds = hint_heartbeat_speeds;
+    }
 
     int count = 0;
     if (mode == 'A' || mode == 'a') {

@@ -69,7 +69,9 @@ std::pair<std::set<std::string>, std::set<std::string>> decode_both(
     std::vector<float> const& heard_dt = {},
     std::vector<std::uint64_t> const& texts = {},
     std::vector<float> const& text_dt = {},
-    std::vector<std::string> const& heartbeats = {}) {
+    std::vector<std::string> const& heartbeats = {},
+    std::vector<std::uint32_t> const& heard_speeds = {},
+    std::vector<std::uint32_t> const& heartbeat_speeds = {}) {
   Noise noise(seed);
   std::vector<double> mix(15 * kRate);
   for (auto& v : mix) v = noise();
@@ -116,6 +118,8 @@ std::pair<std::set<std::string>, std::set<std::string>> decode_both(
   state.hint_heard_texts = texts;
   state.hint_heard_text_dt = text_dt;
   state.hint_heard_heartbeats = heartbeats;
+  state.hint_heard_speeds = heard_speeds;
+  state.hint_heard_heartbeat_speeds = heartbeat_speeds;
   auto const hinted = run();
   return {plain, hinted};
 }
@@ -129,11 +133,12 @@ int test_heard_list() {
       std::printf("FAIL: %s\n", what);
     }
   };
-  auto decoded = [](std::string frame, int type, float xdt = 0.0f) {
+  auto decoded = [](std::string frame, int type, float xdt = 0.0f, int mode = 0) {
     events::Decoded d;
     d.data = std::move(frame);
     d.type = type;
     d.xdt = xdt;
+    d.mode = mode;
     return d;
   };
   auto packed = [](char const* call) { return varicode::pack_callsign(call, nullptr); };
@@ -253,6 +258,46 @@ int test_heard_list() {
   many.fill(many_task, t0);
   check(many_task.hint_heard_heartbeats.size() == CallsignHints::kMaxHeartbeats,
         "at most kMaxHeartbeats heartbeats");
+
+  // Speed rule: each entry carries the speeds it was heard at within its
+  // window (bit 1 << events mode), for callsigns, stroked callsigns and
+  // heartbeats.
+  CallsignHints speeds;
+  speeds.note(decoded(directed_frame("W2XYZ", "N0OWN"), 3, 0.1f, 0), t0);
+  speeds.note(decoded(directed_frame("W2XYZ", "K1ABC"), 3, 0.1f, 2), t0 + std::chrono::minutes(8));
+  speeds.note(decoded(varicode::pack_compound_frame("N3VDY/QRP", 0, 0, 0), 3, 0.1f, 1), t0);
+  DecodeState speed_task;
+  speeds.fill(speed_task, t0 + std::chrono::minutes(9));
+  check(speed_task.hint_heard_speeds.size() == speed_task.hint_heard_calls.size() &&
+            speed_task.hint_heard_text_speeds.size() == speed_task.hint_heard_texts.size() &&
+            speed_task.hint_heard_heartbeat_speeds.size() == speed_task.hint_heard_heartbeats.size(),
+        "one speed entry per heard entry");
+  if (!speed_task.hint_heard_speeds.empty()) {
+    check(speed_task.hint_heard_calls[0] == packed("W2XYZ") &&
+              speed_task.hint_heard_speeds[0] == ((1u << 0) | (1u << 2)),
+          "a station heard at Normal and Turbo keeps both speeds");
+  }
+  if (!speed_task.hint_heard_text_speeds.empty()) {
+    check(speed_task.hint_heard_text_speeds[0] == (1u << 1), "stroked callsign keeps its speed");
+  }
+  speeds.fill(speed_task, t0 + std::chrono::minutes(12));
+  if (!speed_task.hint_heard_speeds.empty()) {
+    check(speed_task.hint_heard_speeds[0] == (1u << 2),
+          "a speed last heard before the window is dropped");
+  }
+  CallsignHints beat_speeds;
+  std::string const hb_fast = varicode::pack_compound_frame("K1ABC", 0, 100, 0);
+  beat_speeds.note(decoded(hb_fast, 3, 0.0f, 1), t0);
+  beat_speeds.note(decoded(hb_fast, 3, 0.0f, 4), t0 + std::chrono::minutes(50));
+  DecodeState beat_speed_task;
+  beat_speeds.fill(beat_speed_task, t0 + std::chrono::minutes(55));
+  check(beat_speed_task.hint_heard_heartbeat_speeds.size() == 1 &&
+            beat_speed_task.hint_heard_heartbeat_speeds[0] == ((1u << 1) | (1u << 4)),
+        "heartbeat heard at Fast and Slow keeps both speeds");
+  beat_speeds.fill(beat_speed_task, t0 + std::chrono::minutes(70));
+  check(beat_speed_task.hint_heard_heartbeat_speeds.size() == 1 &&
+            beat_speed_task.hint_heard_heartbeat_speeds[0] == (1u << 4),
+        "a heartbeat speed older than kHeartbeatHours is dropped");
   return failures;
 }
 
@@ -360,6 +405,48 @@ int main() {
     }
   }
 
+  // Speed rule in the decoder: the same audio (Normal speed) with W2XYZ and the
+  // heartbeat heard only at Fast gives nothing beyond the plain decode; heard
+  // at Normal and Fast, the hints work as with no speeds given. No own call
+  // here: the "anyone to me" hint guesses no sender and is not limited.
+  std::vector<std::uint32_t> const fast_only(heard.size(), 1u << 1);
+  std::vector<std::uint32_t> const normal_fast(heard.size(), (1u << 0) | (1u << 1));
+  std::vector<std::uint32_t> const beats_fast_only(beat_list.size(), 1u << 1);
+  int other_speed_plain = 0;
+  int other_speed_hits = 0;
+  int both_speed_hits = 0;
+  int no_speed_hits = 0;
+  int other_speed_beats = 0;
+  int other_speed_beat_plain = 0;
+  int same_speed_beats = 0;
+  std::vector<std::uint32_t> const beats_normal(beat_list.size(), 1u << 0);
+  for (double snr : {-20.0, -21.0}) {
+    for (unsigned seed = 1; seed <= 8; ++seed) {
+      std::vector<Signal> const signals = {{directed_frame("W2XYZ", "N0OWN"), 900.0}};
+      auto const [plain, hinted] =
+          decode_both(signals, snr, seed, 0, heard, {}, {}, {}, {}, fast_only);
+      other_speed_plain += static_cast<int>(plain.count(signals[0].frame));
+      other_speed_hits += static_cast<int>(hinted.count(signals[0].frame));
+      auto const [plain_both, hinted_both] =
+          decode_both(signals, snr, seed, 0, heard, {}, {}, {}, {}, normal_fast);
+      both_speed_hits += static_cast<int>(hinted_both.count(signals[0].frame));
+      auto const [plain_none, hinted_none] = decode_both(signals, snr, seed, 0, heard);
+      no_speed_hits += static_cast<int>(hinted_none.count(signals[0].frame));
+    }
+  }
+  for (double snr : {-23.0, -24.0}) {
+    for (unsigned seed = 1; seed <= 8; ++seed) {
+      std::vector<Signal> const signals = {{heard_beat, 700.0}};
+      auto const [plain, hinted] =
+          decode_both(signals, snr, seed, 0, {}, {}, {}, {}, beat_list, {}, beats_fast_only);
+      other_speed_beat_plain += static_cast<int>(plain.count(signals[0].frame));
+      other_speed_beats += static_cast<int>(hinted.count(signals[0].frame));
+      auto const [plain_n, hinted_n] =
+          decode_both(signals, snr, seed, 0, {}, {}, {}, {}, beat_list, {}, beats_normal);
+      same_speed_beats += static_cast<int>(hinted_n.count(signals[0].frame));
+    }
+  }
+
   int noise_decodes = 0;
   for (unsigned seed = 100; seed < 106; ++seed) {
     auto const [plain, hinted] = decode_both({}, 0.0, seed, own, heard, {}, texts, {0.2f}, beat_list);
@@ -376,10 +463,18 @@ int main() {
               "wrong %d, of %d\n", text_plain, text_hinted, text_far, text_wrong, trials);
   std::printf("heard heartbeat: %d without the heartbeat list, %d with it, wrong %d, of %d\n",
               beat_plain, beat_listed, beat_wrong, trials);
+  std::printf("speed rule: heard only at Fast %d (plain %d), at Normal and Fast %d, no speeds "
+              "given %d; heartbeat heard only at Fast %d (plain %d), at Normal %d, of %d\n",
+              other_speed_hits, other_speed_plain, both_speed_hits, no_speed_hits,
+              other_speed_beats, other_speed_beat_plain, same_speed_beats, trials);
   bool const ok = list_failures == 0 && hinted_hits > plain_hits && wrong == 0 && lost == 0 &&
                   noise_decodes == 0 && far_hits == far_plain_hits && near_hits > far_hits &&
                   text_hinted > text_plain && text_far == text_plain && text_wrong == 0 &&
-                  beat_listed > beat_plain && beat_wrong == 0;
+                  beat_listed > beat_plain && beat_wrong == 0 &&
+                  other_speed_hits == other_speed_plain && both_speed_hits == no_speed_hits &&
+                  no_speed_hits > other_speed_plain &&
+                  other_speed_beats == other_speed_beat_plain &&
+                  same_speed_beats > other_speed_beats;
   std::printf("%s\n", ok ? "PASS" : "FAIL");
   return ok ? 0 : 1;
 }
