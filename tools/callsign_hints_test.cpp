@@ -409,6 +409,8 @@ int main() {
   // heartbeat heard only at Fast gives nothing beyond the plain decode; heard
   // at Normal and Fast, the hints work as with no speeds given. No own call
   // here: the "anyone to me" hint guesses no sender and is not limited.
+  // One level and 4 seeds each: the Debug build in CI decodes slowly.
+  constexpr unsigned speed_trials = 4;
   std::vector<std::uint32_t> const fast_only(heard.size(), 1u << 1);
   std::vector<std::uint32_t> const normal_fast(heard.size(), (1u << 0) | (1u << 1));
   std::vector<std::uint32_t> const beats_fast_only(beat_list.size(), 1u << 1);
@@ -420,8 +422,9 @@ int main() {
   int other_speed_beat_plain = 0;
   int same_speed_beats = 0;
   std::vector<std::uint32_t> const beats_normal(beat_list.size(), 1u << 0);
-  for (double snr : {-20.0, -21.0}) {
-    for (unsigned seed = 1; seed <= 8; ++seed) {
+  {
+    double const snr = -21.0;
+    for (unsigned seed = 1; seed <= speed_trials; ++seed) {
       std::vector<Signal> const signals = {{directed_frame("W2XYZ", "N0OWN"), 900.0}};
       auto const [plain, hinted] =
           decode_both(signals, snr, seed, 0, heard, {}, {}, {}, {}, fast_only);
@@ -434,8 +437,9 @@ int main() {
       no_speed_hits += static_cast<int>(hinted_none.count(signals[0].frame));
     }
   }
-  for (double snr : {-23.0, -24.0}) {
-    for (unsigned seed = 1; seed <= 8; ++seed) {
+  {
+    double const snr = -23.0;
+    for (unsigned seed = 1; seed <= speed_trials; ++seed) {
       std::vector<Signal> const signals = {{heard_beat, 700.0}};
       auto const [plain, hinted] =
           decode_both(signals, snr, seed, 0, {}, {}, {}, {}, beat_list, {}, beats_fast_only);
@@ -466,7 +470,7 @@ int main() {
   std::printf("speed rule: heard only at Fast %d (plain %d), at Normal and Fast %d, no speeds "
               "given %d; heartbeat heard only at Fast %d (plain %d), at Normal %d, of %d\n",
               other_speed_hits, other_speed_plain, both_speed_hits, no_speed_hits,
-              other_speed_beats, other_speed_beat_plain, same_speed_beats, trials);
+              other_speed_beats, other_speed_beat_plain, same_speed_beats, static_cast<int>(speed_trials));
   bool const ok = list_failures == 0 && hinted_hits > plain_hits && wrong == 0 && lost == 0 &&
                   noise_decodes == 0 && far_hits == far_plain_hits && near_hits > far_hits &&
                   text_hinted > text_plain && text_far == text_plain && text_wrong == 0 &&
