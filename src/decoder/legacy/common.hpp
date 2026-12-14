@@ -240,12 +240,6 @@ constexpr float kRefineFeedback = 0.6f;
 // 0 to -4 dB and 28% at -8 dB; at Fast 139 to 353 of 800 messages.
 constexpr float kSpreadMinShare = 0.2f;
 constexpr int kSpreadMinSync = 9;
-// Deep only: the spread last try's search is ordered with iterative demapping when a
-// symbol has at least this many samples (tones 10 Hz apart or closer). On
-// 10 Hz fading (2026-11-20) it added 9 of 587 messages at Normal speed and 2
-// at Fast, for 5.6% and 1.4% more wrong-message chances there; at Turbo
-// (tones 20 Hz apart) it added none.
-constexpr int kSpreadDemapMinSymbolSamples = 1200;
 // The plain spread reading's tone scores are multiplied by this factor
 // (2026-11-22): 1.4 in Normal mode, 2.5 in Deep. Measured against known bits,
 // the reading was 1.4 times too timid on fade-free audio (the factor at which
@@ -268,17 +262,10 @@ constexpr double kSpreadBoldnessDeep = 2.5;
 // when its own neighbour share is at least kWideMinShare. On 10 Hz fading it
 // added 33% to 38% more messages, with fewer wrong-message chances; at Fast
 // (tones 10 Hz apart) it lost messages.
-//
-// The reach is the same in Hz at Normal and Slow, 12.5 Hz each side: 2 tones
-// at Normal, 4 at Slow (tones 3.125 Hz apart). WSJT-X's Q65 likewise sizes its
-// fast-fading window from spread times symbol time. With reach 2 at Slow, 10 Hz
-// fading decoded nothing; reach 4 decoded 51 of 800 on fresh sets with no loss
-// elsewhere (2026-11-19). At Normal speed, reach 4 was worse than 2.
 constexpr int kWideMinSymbolSamples = 1920;
-constexpr int kWideLongSymbolSamples = 3840;
 constexpr double kWideMinShare = 0.2;
 template <typename Mode>
-inline constexpr int kWideReach = Mode::nsps >= kWideLongSymbolSamples ? 4 : 2;
+inline constexpr int kWideReach = 2;
 template <typename Mode>
 inline constexpr int kWideExtraTones = kWideReach<Mode> + 2;
 template <typename Mode>

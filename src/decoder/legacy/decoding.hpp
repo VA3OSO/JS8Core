@@ -252,13 +252,8 @@ bool ChannelDecoder<Mode>::last_try(Attempt& a, LastTry reading) {
   float runner_up = 0.0f;
   float evidence = 0.0f;
   for (float value : evidence_llr) evidence += std::abs(value);
-  // Deep, the spread last try, tones 10 Hz apart or closer (not Turbo): the
-  // ordering rounds also redo the tone reading (iterative demapping).
-  // Candidates are still scored against the plain spread reading.
-  bool const demap = deep_ && spread && Mode::nsps >= kSpreadDemapMinSymbolSamples;
   std::array<float, 3 * kDataSymbols> refined{};
-  decoder::refine_reliabilities(evidence_llr, kRefineRounds, kRefineFeedback, refined,
-                                demap ? &a.spread_scores : nullptr);
+  decoder::refine_reliabilities(evidence_llr, kRefineRounds, kRefineFeedback, refined);
   a.hard_errors = decoder::ordered_statistics_decode(
       evidence_llr, a.payload, a.codeword, kOsdOrder, &discrepancy, true, &runner_up, &refined);
   if (a.hard_errors < 0 || evidence <= 0.0f || discrepancy > kOsdMaxDiscrepancy * evidence) {
