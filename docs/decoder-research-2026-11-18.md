@@ -4469,6 +4469,49 @@ Above 2,500 Hz, the 16 frames from unknown to unknown calls (no hint can help th
 
 **JS8Call Plus:** both files copied into `vendor\js8core-plus\src\decoder\legacy\`; `SOURCE.txt` and the `CMakeLists.txt` comment name `aaa8985`. Not built; JS8Call Plus 1.0.7 (`f775f819`) is out without it; Rob builds 1.0.8 later.
 
+## 39. Live test switched to `5f7d09f`, counts reset (2026-12-10) [S208]
+
+Rob: "update the vps decoder, record the old stats, and reset the stats and restart the test".
+
+**Scoreboard before the reset**, read from the server's `api/state` at 15:29:43 UTC 2026-12-10 and saved on the VPS as `results/scoreboard-before-reset-20261210.json`. Counts from the reset at 21:26:39 UTC 2026-12-03 (6.75 days), js8core-plus `26fbc4d` all that time, station W3HFU, 7,078 kHz. Frames from a period with an audio gap count for no decoder. "vs js8core-plus" = (decoder - js8core-plus) / js8core-plus.
+
+| Decoder | Normal | Fast | Turbo | Slow | All | vs js8core-plus |
+|---|---:|---:|---:|---:|---:|---:|
+| js8core-plus (`26fbc4d`) | 33,651 | 3,770 | 477 | 424 | 38,322 | |
+| JS8Call v2.2.0 | 30,160 | 3,471 | 466 | 419 | 34,516 | -9.9% |
+| JS8Core main | 29,572 | 3,429 | 452 | 386 | 33,839 | -11.7% |
+| JS8Core release | 27,946 | 3,087 | 413 | 340 | 31,786 | -17.1% |
+| v3.0.3 (bug fixed) | 27,164 | 2,986 | 383 | 314 | 30,847 | -19.5% |
+| any decoder | 33,844 | 3,837 | 492 | 475 | 38,648 | +0.9% |
+
+Frames another decoder got and js8core-plus missed: JS8Call v2.2.0 291, JS8Core main 32, v3.0.3 (bug fixed) 11, JS8Core release 9.
+
+**What changes live.** Decoder commits after `26fbc4d`: the code cleanup (`2c6f353` to `3adaa72`; every frame the same on 5,602 periods, sections 35 to 37), `aaa8985` (no guessing above 2,500 Hz; the live test searches 200 to 2,500 Hz, so nothing changes, section 38) and `5f7d09f` (a station is guessed as a frame's sender only at a speed it was heard at). `8f7ad39` changes only a test. So the speed rule is the only change in live decoding. Its gain and processor cost were not measured before it went live; this run is the first measurement.
+
+**Build.** In `js8live`: `/src/ours_5f7d09f` = `git archive 8f7ad39`, plus the `JS8_NOHINTS` test switch and `#include <cstdlib>` in `src/engine/engine.cpp` (the same two lines as `/src/ours_26fbc4d`). Library `/tmp/b_ours_5f7d09f` (Release, 0 warnings), program `/opt/js8live_ours_5f7d09f` (`g++ -std=c++20 -O2 -pthread`, `/w/scorecard/live/js8live.cpp`, `-lfftw3f`), sha256 `7af2daaa...c1f3f8`.
+
+**On the VPS:** old program `bin/js8live_ours.bak-26fbc4d`, page `index.html.bak-5f7d09f`; page label "(26fbc4d)" to "(5f7d09f)" in 2 places; reset line in `results/live.jsonl` at 15:29:43 UTC; service restarted at 15:29:43 UTC on W3HFU (7,078 kHz).
+
+**Reset lines on the chart** (Rob: "a solid white line", "white in dark, black in light", no label). `api/history` now also sends the times of the day's reset lines (`resets`); the chart draws a solid 1-pixel line at each, white in dark mode and black in light mode, behind the decoder lines. All 13 resets in `results/live.jsonl` (21 Nov to 10 Dec) get a line; build switches without a reset get none. Patches `scorecard\live\patch_history_resets.py` (`server.py`) and `patch_page_hist_resets.py` (`index.html`), applied on the PC and on the VPS (backups `*.bak-resets`); VPS restarted at 15:44:14 UTC, counts kept (still from 15:29:43 UTC). Checked in the built-in browser in both colour modes: 10 Dec shows one line at 15:29, 27 Nov three lines at 14:56, 15:20 and 16:02.
+
+## 40. Two fading changes taken out: no frames on the 89.7 h recording (2026-12-10) [S209]
+
+The full measurement (52 builds, 115,981 periods of 40 m audio, 18:43 UTC 2 December to 02:33 UTC 7 December 2026) counted each build against the build before it. Two changes built for fast fading gained 0 frames and lost 0, in Normal and in Deep:
+
+| Commit | Change | Normal | Deep |
+|---|---|---|---|
+| `6cadbfb` | Deep orders the spread last try with iterative demapping | 22,640 to 22,640 | 22,725 to 22,725 |
+| `3fbf2c3` | Wide spread reading reaches 4 tones at Slow speed | 22,637 to 22,637 | 22,723 to 22,723 |
+
+Both were picked on made-up fading audio (section 5 and "The FT8 benchmark re-read"). `6cadbfb`'s commit note measured +1.2% time in Deep on crowded audio; `3fbf2c3`'s measured no extra time.
+
+Rob: "take them out". Removed from `src`:
+
+- `6cadbfb`: the demapping block and the `tone_scores` argument of `refine_reliabilities` (`src/decoder/ldpc.cpp`, `ldpc.hpp`), `kSpreadDemapMinSymbolSamples` (`src/decoder/legacy/common.hpp`), and its use in `last_try` (`src/decoder/legacy/decoding.hpp`). The spread last try is now ordered by plain refining rounds, as in Normal mode.
+- `3fbf2c3`: `kWideReach` is 2 at every speed again; `kWideLongSymbolSamples` removed (`src/decoder/legacy/common.hpp`).
+
+Built (Release, `js8core` and `js8core-wav-decode-test`): 0 errors, 0 warnings. Not run: the unit tests and the recording (Rob: no more tests). `798e6ce` (fit smoothing) was built on reach 4 at Slow; its Slow behaviour with reach 2 is not measured. JS8Call Plus's copy of the decoder (`vendor\js8core-plus`) is unchanged.
+
 ## Sources
 
 | ID | Source | How far I checked it |
@@ -4680,3 +4723,5 @@ Above 2,500 Hz, the 16 frames from unknown to unknown calls (no hint can help th
 | S205 | Code cleanup on main, 2026-12-05: snapshots `scorecard\split-2026-12-05\fix1.tar` to `fix7.tar` (one per fix, `git archive` of `git stash create`), edit scripts in the session scratchpad (`fix1_body.cpp`, `fix2.py`, `fix3.py`, `fix5.py`, `fix6.py`, `fix7_ldpc.py`, `fix7_engine.py`, `fix4.py`); builds `/opt/dec/fix1` to `fix7` and warning builds `/bld/fix*w` in `js8chain`; recording `/tmp/cp` (5,602 periods); `run2.sh`, `resume.sh`, `compare.py`, `fixtures.sh`, `cpupair.sh`, results `out\`; ctest in `/bld/fix1`, `/bld/fix7`, `/bld/fix4` | Built; run and counted |
 | S206 | Second cleanup, 2026-12-05: snapshots `scorecard\split-2026-12-05\cleana.tar`, `cleanb.tar`, `cleanc.tar`; edit scripts in the session scratchpad (`clean_a.py`, `clean_b.py`, `clean_b_passes.cpp`); builds `/opt/dec/cleana`, `cleanb`, `cleanc` and warning builds `/bld/clean*w` in `js8chain`; `run2.sh cleana`, `cpupair.sh cleanb`, results `out\cleana.*.jsonl`, `out\cpu_splitmain.*.jsonl`, `out\cpu_cleanb.*.jsonl`; ctest in `/bld/cleanb`, `/bld/cleanc`; JS8Call Plus: `E:\new-w3bguru-websites\js8call-plus-build\build.ps1 -Step build`, harness `E:\new-w3bguru-websites\js8call-plus-build\test-split-2026-12-05\harness.exe`, 120 periods `scorecard\split-2026-12-05\wav\`, outputs `toolb.*.txt`, `appc.*.txt` | Built; run and counted |
 | S207 | No guessing above 2,500 Hz, 2026-12-08: JS8Call Plus issue #3 and its screenshot (read in the in-app browser); live VPS `~/js8live/results/live.jsonl` (rows after 21:26 UTC 3 Dec, read over SSH); container `js8guess` (4 cores): builds `/tmp/bold` (`0b9fbe1`) and `/tmp/bnew` (the change), test copies with `NFB` and `SHIFT`, sets `/tmp/set0`, `/tmp/set2100`; scripts `setup.sh`, `run.sh`, `score.py` in the session scratchpad; ctest 19 of 19 in `/tmp/b` | Built; run and counted |
+| S208 | Live test switched to `5f7d09f`, 2026-12-10: VPS `api/state` at 15:29:43 UTC saved as `~/js8live/results/scoreboard-before-reset-20261210.json`; build in `js8live` (`/src/ours_5f7d09f`, `/tmp/b_ours_5f7d09f`, `/opt/js8live_ours_5f7d09f`); switch script `vps_switch.sh` in the session scratchpad; reset line in `results/live.jsonl`; `journalctl -u js8live` | Read and counted |
+| S209 | Two fading changes taken out, 2026-12-10: step counts from `scorecard\chain\out\<build>.<mode>.jsonl` (gap rule + 20 m stretch rule) with `steps.py` in the session scratchpad; commit notes of `6cadbfb` and `3fbf2c3`; build `/tmp/brm` in `js8chain` (removed after) | Built; counted from saved results |
