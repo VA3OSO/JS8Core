@@ -166,7 +166,8 @@ std::optional<Frame> ChannelDecoder<Mode>::decode_passes(Attempt& a) {
 
   for (LastTry reading :
        {LastTry::one_tone, LastTry::two_tone, LastTry::three_tone, LastTry::spread}) {
-    if (reading == LastTry::two_tone && !deep_) continue;
+    // The 2-tone last try: Deep in gear 1 only.
+    if (reading == LastTry::two_tone && !(deep_ && gear_full())) continue;
     // The dead-start retry runs the one-tone last try only.
     if (dead_start && reading != LastTry::one_tone) continue;
     // A result that last_try accepts has passed its own limits.

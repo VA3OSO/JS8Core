@@ -82,7 +82,10 @@ bool ChannelDecoder<Mode>::fit_candidate(Attempt& a) {
   constexpr bool smooth_speed = Mode::nsps >= kWideMinSymbolSamples;
   bool const smooth_retry = a.how.retry == Retry::smooth_fit;
   fit(smooth_speed && smooth_retry);
-  if (smooth_speed && !deep_ && !smooth_retry) {
+  // Normal mode's smoothing rule. Deep in gear 1 has the smoothed second
+  // attempt instead; Deep in gears 2 and 3 has no second attempt, so it uses
+  // this rule.
+  if (smooth_speed && !(deep_ && gear_full()) && !smooth_retry) {
     float const centre = alignment_score(a.origin, a.best_delta);
     float const side = 0.5f * (alignment_score(a.origin, a.best_delta + tone_hz) +
                                alignment_score(a.origin, a.best_delta - tone_hz));
@@ -182,7 +185,7 @@ void ChannelDecoder<Mode>::read_bits(Attempt& a) {
 
   weigh_dead_start(a);
 
-  a.scale = deep_ ? kReadingScaleDeep : kReadingScale;
+  a.scale = deep_ && gear_full() ? kReadingScaleDeep : kReadingScale;
 
   if (a.how.retry == Retry::local_noise) divide_by_local_noise(a);
 
@@ -376,13 +379,15 @@ void ChannelDecoder<Mode>::build_spread(Attempt& a) {
   double const t0 = std::max(0.0, centre / 21.0 - noise) / noise;
   double const t1 = std::max(0.0, side / 21.0 - noise) / noise;
   a.spread_share = t0 > 0.0 ? static_cast<float>(t1 / t0) : 0.0f;
-  double const bold = deep_ ? kSpreadBoldnessDeep : kSpreadBoldness;
+  // Gears 2 and 3: no bolder spread reading (factor 1) and no wide spread
+  // reading.
+  double const bold = !gear_full() ? 1.0 : deep_ ? kSpreadBoldnessDeep : kSpreadBoldness;
   double const w0 = bold * t0 / (1.0 + t0) / noise;
   double const w1 = bold * t1 / (1.0 + t1) / noise;
 
   std::vector<float> wide_energy;
   std::array<double, kWideReach<Mode> + 1> wide_weight{};
-  bool const wide = wide_reading(a, wide_energy, wide_weight);
+  bool const wide = gear_full() && wide_reading(a, wide_energy, wide_weight);
 
   auto scores = [&](int symbol, std::array<double, kToneRows>& score) {
     for (int tone = 0; tone < kToneRows; ++tone) {

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -91,11 +92,12 @@ std::string hex_text(std::string const& payload) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  // Options: --records, --deep, --hint-own CALL,
+  // Options: --records, --deep, --gear 1|2|3, --hint-own CALL,
   // --hint-heard CALL[@dt[@speeds]][,...], --hint-heartbeats FRAME[@speeds][,...]
   // speeds: the speed-rule bits (DecodeState::hint_heard_speeds), decimal.
   bool records = false;
   bool deep = false;
+  int gear = 1;
   std::uint32_t hint_own = 0;
   std::vector<std::uint32_t> hint_heard;
   std::vector<float> hint_heard_dt;
@@ -113,6 +115,8 @@ int main(int argc, char** argv) {
       records = true;
     } else if (option == "--deep") {
       deep = true;
+    } else if (option == "--gear" && mode_arg + 1 < argc) {
+      gear = std::atoi(argv[++mode_arg]);
     } else if (option == "--hint-own" && mode_arg + 1 < argc) {
       bool portable = false;
       hint_own = protocol::varicode::pack_callsign(argv[++mode_arg], &portable);
@@ -183,7 +187,7 @@ int main(int argc, char** argv) {
   }
   if (argc < mode_arg + 2) {
     std::fprintf(stderr,
-                 "usage: %s [--records] [--deep] [--hint-own CALL] "
+                 "usage: %s [--records] [--deep] [--gear 1|2|3] [--hint-own CALL] "
                  "[--hint-heard CALL[@dt[@speeds]],...] [--hint-heartbeats FRAME[@speeds],...] "
                  "<mode A|B|C|E> <file.wav>...\n", argv[0]);
     return 2;
@@ -214,6 +218,7 @@ int main(int argc, char** argv) {
     state.params.nfqso = 1500;
     state.params.utc = 0;
     state.params.deep = deep;
+    state.params.gear = gear;
     state.hint_own_call = hint_own;
     state.hint_heard_calls = hint_heard;
     state.hint_heard_dt = hint_heard_dt;

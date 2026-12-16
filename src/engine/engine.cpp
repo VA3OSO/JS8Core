@@ -867,6 +867,7 @@ class Js8EngineImpl final : public Js8Engine {
 
   void set_sync_stats(bool enabled) override { sync_stats_.store(enabled); }
   void set_deep_decoding(bool enabled) override { deep_decoding_.store(enabled); }
+  void set_decoder_gear(int gear) override { decoder_gear_.store(gear); }
 
   void set_my_call(std::string const& callsign) override { hints_.set_own(callsign); }
 
@@ -1158,6 +1159,7 @@ class Js8EngineImpl final : public Js8Engine {
     ring_.params.newdat = true;
     ring_.params.syncStats = sync_stats_.load();
     ring_.params.deep = deep_decoding_.load();
+    ring_.params.gear = decoder_gear_.load();
   }
 
   void schedule_decodes(std::vector<std::string>* deferred_logs) {
@@ -2071,6 +2073,7 @@ class Js8EngineImpl final : public Js8Engine {
 
   std::atomic<bool> sync_stats_{false};
   std::atomic<bool> deep_decoding_{false};
+  std::atomic<int> decoder_gear_{1};
 };
 
 }  // namespace

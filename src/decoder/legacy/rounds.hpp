@@ -25,8 +25,9 @@ std::size_t ChannelDecoder<Mode>::operator()(dec_data const& data, int position,
   subtracted_.clear();
   answered_hints_.clear();
   answered_calls_.clear();
-  build_hints(data);
   deep_ = data.params.deep;
+  gear_ = data.params.gear == 2 || data.params.gear == 3 ? data.params.gear : 1;
+  build_hints(data);
 
   Period p{data, emit};
   run_passes(p);
@@ -65,13 +66,14 @@ void ChannelDecoder<Mode>::load_samples(dec_data const& data, int pos, int count
 
 // The ordinary passes, then the leftover pass (see kLeftoverSyncShare). An
 // ordinary pass that finds no candidates or decodes nothing new ends the
-// ordinary passes; the leftover pass always runs.
+// ordinary passes; the leftover pass always runs in gear 1, never in gears 2
+// and 3.
 template <typename Mode>
 void ChannelDecoder<Mode>::run_passes(Period& p) {
   for (int pass = 0; pass < kOrdinaryPasses; ++pass) {
     if (!search_pass(p, Round::pass, pass < kSubtractingPasses)) break;
   }
-  search_pass(p, Round::leftover, false);
+  if (gear_full()) search_pass(p, Round::leftover, false);
 }
 
 template <typename Mode>
@@ -111,9 +113,9 @@ bool ChannelDecoder<Mode>::decode_candidate(Period& p, Candidate const& candidat
   float const frequency = candidate.frequency;
   float const offset = candidate.offset;
   Result r = attempt_decode(p, plain, frequency, offset, p.rescue_budget);
-  // Deep, Normal and Slow speeds: a candidate that fails is decoded once
-  // more with the smoothed fit (see kFitSmoothShare).
-  if (!r.frame && deep_ && Mode::nsps >= kWideMinSymbolSamples) {
+  // Deep in gear 1, Normal and Slow speeds: a candidate that fails is decoded
+  // once more with the smoothed fit (see kFitSmoothShare).
+  if (!r.frame && deep_ && gear_full() && Mode::nsps >= kWideMinSymbolSamples) {
     Try const smooth{.round = plain.round,
                      .retry = Retry::smooth_fit,
                      .subtract = plain.subtract,

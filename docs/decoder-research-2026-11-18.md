@@ -4512,6 +4512,37 @@ Rob: "take them out". Removed from `src`:
 
 Built (Release, `js8core` and `js8core-wav-decode-test`): 0 errors, 0 warnings. Not run: the unit tests and the recording (Rob: no more tests). `798e6ce` (fit smoothing) was built on reach 4 at Slow; its Slow behaviour with reach 2 is not measured. JS8Call Plus's copy of the decoder (`vendor\js8core-plus`) is unchanged.
 
+## 41. Decoder gears: switches to use less processor (2026-12-16) [S210]
+
+Rob wanted settings that turn decoder parts off to save processor, ordered by most processor for least gain, as gears. Picked with Rob from the processor figures each part had when it was added (each from its own test, not comparable with each other, research plan "Across all piles"):
+
+- **Gear 1:** every part on (the decoder as it was).
+- **Gear 2:** off: the leftover pass (`6bc3bb0`; the second start time from the same commit stays on), the bolder spread reading (`803477b`; factor 1 in both modes), the wide spread reading (`07bdf6f`), and in Deep the smoothed second attempt (`798e6ce`), reading scale 6.0 (`4639d53`; Deep reads at 2.83 as Normal mode) and the 2-tone last try (`15d0cd2`'s pass 9).
+- **Gear 3:** as gear 2, plus the callsign hints off (own callsign, heard stations, heard stroked callsigns; `b85d0af`, `62168de`) and the reply hint round (`26fbc4d`, which replaced `baf982b`). The answered-station hint (`d049bdf`) and heartbeat matching (`928b364`) stay on. The heard stations' times stay for the hint time check of those two.
+
+**Built.** `DecodeParams::gear` (1, 2 or 3; any other value counts as 1), `Js8Engine::set_decoder_gear`, and `--gear 1|2|3` in `js8core-wav-decode-test`. In the decoder: `gear_full()` and `gear_hints()` in `channel_decoder.hpp`; switches in `run_passes` and `decode_candidate` (`rounds.hpp`), `fit_candidate`, `read_bits` and `build_spread` (`readings.hpp`), `decode_passes` (`decoding.hpp`) and `build_hints` (`hints.hpp`). One choice beyond the list: Deep in gears 2 and 3 has no smoothed second attempt, so it uses Normal mode's smoothing rule (redo the fit smoothed when the sync score 1 tone either side is at least half the centre's) rather than no smoothing at all. Built (Release): 0 warnings; unit tests 19 of 19 passed. JS8Call Plus has no gear setting yet; its copy of the decoder is unchanged.
+
+**Check on recorded band audio.** Not the measurement: 30 minutes only. `scorecard\chain\chain_run.py` (label `3adaa72`, today's heard-list rules: 32 calls, 32 stroked calls, heartbeats 1 hour; no speeds, so every listed station may be guessed at every speed), today's decoder (`981ad81`) against the new build at each gear. All runs on one slice at once (8 runs of 20 threads in `js8chain`, load 0.86 before). Frames = frames decoded, counted per period by frame text. Processor = the decoder's user + system time summed over the 660 periods. Wrong frames are not counted: recorded audio has no list of what was sent.
+
+Quiet slice, 18:44 to 19:14 UTC 2 December 2026 (660 periods, 95 frames): gear 1 against today's decoder, every period identical (frames, frequency, time, SNR), Normal mode and Deep.
+
+Busy slice, 00:00 to 00:30 UTC 3 December 2026 (660 periods; the busiest 30 minutes in the `3adaa72` Normal run), against today's decoder in the same mode:
+
+| Mode | Gear | Frames | Gained | Lost | Net | Processor | Processor change |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Normal | today's decoder | 414 | | | | 110.7 s | |
+| Normal | 1 | 414 | 0 | 0 | +0.00% | 109.9 s | -0.7% |
+| Normal | 2 | 413 | 0 | 1 | -0.24% | 69.3 s | -37.4% |
+| Normal | 3 | 409 | 0 | 5 | -1.21% | 60.0 s | -45.8% |
+| Deep | today's decoder | 416 | | | | 183.8 s | |
+| Deep | 1 | 416 | 0 | 0 | +0.00% | 183.4 s | -0.2% |
+| Deep | 2 | 413 | 0 | 3 | -0.72% | 69.2 s | -62.4% |
+| Deep | 3 | 409 | 0 | 7 | -1.68% | 60.1 s | -67.3% |
+
+Gear 3 against gear 2: Normal 409 against 413 (-4, -0.97%), processor -13.4%; Deep the same 4 frames, -13.2%. Today's Deep against today's Normal mode: +2 frames (+0.48%) for +66.0% processor. In gears 2 and 3, Deep and Normal mode decode the same frames for the same processor on this slice.
+
+With 414 frames, one frame is 0.24%: the frame figures show the direction only. The gears' real cost in frames and saving in processor need the full 89.7 h recording.
+
 ## Sources
 
 | ID | Source | How far I checked it |
@@ -4725,3 +4756,4 @@ Built (Release, `js8core` and `js8core-wav-decode-test`): 0 errors, 0 warnings. 
 | S207 | No guessing above 2,500 Hz, 2026-12-08: JS8Call Plus issue #3 and its screenshot (read in the in-app browser); live VPS `~/js8live/results/live.jsonl` (rows after 21:26 UTC 3 Dec, read over SSH); container `js8guess` (4 cores): builds `/tmp/bold` (`0b9fbe1`) and `/tmp/bnew` (the change), test copies with `NFB` and `SHIFT`, sets `/tmp/set0`, `/tmp/set2100`; scripts `setup.sh`, `run.sh`, `score.py` in the session scratchpad; ctest 19 of 19 in `/tmp/b` | Built; run and counted |
 | S208 | Live test switched to `5f7d09f`, 2026-12-10: VPS `api/state` at 15:29:43 UTC saved as `~/js8live/results/scoreboard-before-reset-20261210.json`; build in `js8live` (`/src/ours_5f7d09f`, `/tmp/b_ours_5f7d09f`, `/opt/js8live_ours_5f7d09f`); switch script `vps_switch.sh` in the session scratchpad; reset line in `results/live.jsonl`; `journalctl -u js8live` | Read and counted |
 | S209 | Two fading changes taken out, 2026-12-10: step counts from `scorecard\chain\out\<build>.<mode>.jsonl` (gap rule + 20 m stretch rule) with `steps.py` in the session scratchpad; commit notes of `6cadbfb` and `3fbf2c3`; build `/tmp/brm` in `js8chain` (removed after) | Built; counted from saved results |
+| S210 | Decoder gears, 2026-12-16: builds `/tmp/gear_new` (working tree) and `/tmp/gear_base` (`git archive 981ad81`) in `js8chain`, ctest in `/tmp/gear_new`; wrappers `/tmp/gw/<base,g1,g2,g3>/3adaa72`; slice `/tmp/gear_slice` (periods 1796256000 to 1796257799 of `/tmp/cpall`); scripts `gear_round.sh` and `gear_compare.py` in the session scratchpad; results `/tmp/gear_out` (quiet slice) and `/tmp/gear_busy` (busy slice) in `js8chain` | Built; run and counted |

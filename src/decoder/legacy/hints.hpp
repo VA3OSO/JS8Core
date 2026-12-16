@@ -74,6 +74,14 @@ void ChannelDecoder<Mode>::build_hints(dec_data const& data) {
     hints_.push_back(hint);
     ++text_hints;
   }
+
+  // Gear 3: no callsign hints, and no heard stations for the reply hint
+  // round. The heard stations' times stay for the hint time check of the
+  // answered-station hint and heartbeat matching.
+  if (!gear_hints()) {
+    hints_.clear();
+    heard_calls_.clear();
+  }
 }
 
 // One hint per heard station and answered station, for the reply hint round.

@@ -473,6 +473,26 @@ The research note `docs/decoder-research-2026-11-18.md` holds the full method an
 
 ---
 
+## Gears (processor settings)
+
+Built 2026-12-16, not committed (note section 41, S210). `DecodeParams::gear`, `Js8Engine::set_decoder_gear`, `--gear` in the test program. Gear 1 is every part on.
+
+- **Gear 2:** off: the leftover pass, the bolder spread reading, the wide spread reading, and in Deep the smoothed second attempt, reading scale 6.0 and the 2-tone last try.
+- **Gear 3:** as gear 2, plus the callsign hints and the reply hint round off.
+
+Check on 30 busy minutes of the recording (660 periods; not the measurement):
+
+| Gear | Normal: frames | Normal: processor | Deep: frames | Deep: processor |
+|---|---|---|---|---|
+| 1 | 414, same as today | -0.7% | 416, same as today | -0.2% |
+| 2 | -0.24% (1 lost) | -37.4% | -0.72% (3 lost) | -62.4% |
+| 3 | -1.21% (5 lost) | -45.8% | -1.68% (7 lost) | -67.3% |
+
+- **Left to do:** measure each gear on the 89.7 h recording.
+- **Not built:** a gear setting in JS8Call Plus.
+
+---
+
 ## Across all piles
 
 - **`26fbc4d` loses on the 89.7 h recording:** Normal −0.79% (166 gained, 364 lost), Deep −0.65% (133 gained, 298 lost). Each of its four parts gained or broke even in its own test. The test program's inputs also changed at this build (32 heard calls, heartbeats kept 1 hour). Which part, or the input change, loses the frames is not traced.

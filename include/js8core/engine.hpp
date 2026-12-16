@@ -190,6 +190,10 @@ public:
   // weak signals at a measured higher risk of wrong messages, and take more
   // time. Applies from the next decode.
   virtual void set_deep_decoding(bool enabled) = 0;
+  // Decoder gear (default 1): 1 runs every decoder part, 2 and 3 turn parts
+  // off to use less processor (see DecodeParams::gear). Applies from the
+  // next decode.
+  virtual void set_decoder_gear(int gear) = 0;
 
   // Callsign hints. A weak directed frame that fails normal decoding is tried
   // again with its callsigns assumed: to this callsign, and from a station

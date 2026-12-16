@@ -432,6 +432,15 @@ class ChannelDecoder {
 
   // Deep decoding (DecodeParams::deep) for the current decode.
   bool deep_ = false;
+  // Decoder gear (DecodeParams::gear) for the current decode: 1, 2 or 3.
+  int gear_ = 1;
+  // Gear 1: the leftover pass, the bolder spread reading, the wide spread
+  // reading and Deep's smoothed second attempt, reading scale 6.0 and 2-tone
+  // last try run. Gears 2 and 3 turn them off.
+  bool gear_full() const { return gear_ == 1; }
+  // Gears 1 and 2: the callsign hints and the reply hint round run. Gear 3
+  // turns them off.
+  bool gear_hints() const { return gear_ <= 2; }
 
   // --- Answered-station hint (see kHeartbeatSnrCommand) ----------------------
 

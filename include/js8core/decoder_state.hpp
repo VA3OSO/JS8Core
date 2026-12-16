@@ -36,6 +36,16 @@ struct DecodeParams {
   // Deep decoding: also run the decoder steps that find more weak signals at
   // a measured higher risk of wrong messages (see src/decoder/legacy/common.hpp).
   bool deep = false;
+  // Decoder gear: how much processor the decoder may use. Any value other
+  // than 2 or 3 counts as 1.
+  // 1: every decoder part on.
+  // 2: these parts off: the leftover pass, the bolder spread reading, the
+  //    wide spread reading, and in Deep the smoothed second attempt, the
+  //    reading scale 6.0 and the 2-tone last try.
+  // 3: as 2, and the callsign hints (own callsign, heard stations, heard
+  //    stroked callsigns) and the reply hint round off. The answered-station
+  //    hint and heartbeat matching stay on.
+  int gear = 1;
 };
 
 struct DecodeState {
